@@ -13,18 +13,18 @@
         "bump-version": "./scripts/bump-version.sh"
     },
     "imports": {
-        "vite": "npm:vite@^8.3.8",
+        "vite": "npm:vite@^8.4.0",
         "laravel-vite-plugin": "npm:laravel-vite-plugin@^3.2.1",
         "tailwindcss": "npm:tailwindcss@^4.3.5",
         "@tailwindcss/vite": "npm:@tailwindcss/vite@^4.3.5",
-        "autoprefixer": "npm:autoprefixer@^10.7.0",
-        "postcss": "npm:postcss@^8.5.33",
+        "autoprefixer": "npm:autoprefixer@^10.7.1",
+        "postcss": "npm:postcss@^8.5.34",
         "axios": "npm:axios@^1.21.1",
         "vidstack": "npm:vidstack@^1.15.7",
         "husky": "npm:husky@^9.1.7",
-        "lint-staged": "npm:lint-staged@^17.6.1",
-        "@commitlint/cli": "npm:@commitlint/cli@^21.2.4",
-        "@commitlint/config-conventional": "npm:@commitlint/config-conventional@^21.2.4"
+        "lint-staged": "npm:lint-staged@^17.6.3",
+        "@commitlint/cli": "npm:@commitlint/cli@^21.3.0",
+        "@commitlint/config-conventional": "npm:@commitlint/config-conventional@^21.3.0"
     },
     "compilerOptions": {
         "lib": ["dom", "dom.iterable", "esnext"],
