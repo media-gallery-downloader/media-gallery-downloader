@@ -46,9 +46,21 @@ return [
     ],
 
     'timeouts' => [
-        'download' => 600,  // 10 minutes for video downloads
+        // One download (a yt-dlp run, or the direct-file fallback): 100 minutes.
+        // Throttled CDNs serve around 100 KB/s, so a few hundred MB takes most
+        // of an hour. Keep it below the $timeout of the jobs that download
+        // (2 hours), so a slow download fails with its own error instead of
+        // the worker being killed: tests/Unit/QueueTimeoutsTest.php checks.
+        'download' => 6000,
         'metadata' => 120,  // 2 minutes for metadata fetching
         'reencode' => 21600, // 6 hours - re-encoding a large library file is slow
+
+        // How old a temp file or directory is before cleanup deletes it as
+        // abandoned: 2.5 hours. A job's temp directory keeps the modification
+        // time of the moment the job started, so this has to stay above the
+        // longest job $timeout (2 hours), or cleanup deletes a download that
+        // is still running.
+        'stale_temp' => 9000,
     ],
 
     /*

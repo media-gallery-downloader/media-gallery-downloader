@@ -35,7 +35,7 @@ class MaintenanceService
         return $this->cleanupService->cleanupOrphanedFiles();
     }
 
-    public function cleanupTempFiles(int $maxAgeMinutes = 60): int
+    public function cleanupTempFiles(?int $maxAgeMinutes = null): int
     {
         return $this->cleanupService->cleanupTempFiles($maxAgeMinutes);
     }

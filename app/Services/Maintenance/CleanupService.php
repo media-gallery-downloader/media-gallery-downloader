@@ -95,7 +95,7 @@ class CleanupService extends BaseMaintenanceService
     /**
      * Clean up stale temporary upload/download files older than specified time
      */
-    public function cleanupTempFiles(int $maxAgeMinutes = 60): int
+    public function cleanupTempFiles(?int $maxAgeMinutes = null): int
     {
         $tempPath = storage_path('app/temp');
         $deletedCount = 0;
@@ -104,7 +104,11 @@ class CleanupService extends BaseMaintenanceService
             return 0;
         }
 
-        $cutoffTime = now()->subMinutes($maxAgeMinutes)->timestamp;
+        // By default, only what no running job can still be using.
+        $maxAgeSeconds = $maxAgeMinutes !== null
+            ? $maxAgeMinutes * 60
+            : (int) config('mgd.timeouts.stale_temp');
+        $cutoffTime = now()->subSeconds($maxAgeSeconds)->timestamp;
 
         // Clean up regular temp files
         foreach (File::files($tempPath) as $file) {

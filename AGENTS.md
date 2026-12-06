@@ -33,6 +33,13 @@ on this repository. This is the single source of truth; tool-specific files
 - `resources/views/vendor/` holds published package views that override the
   installed ones and go stale. If a Filament component misbehaves after an
   update, compare them with `vendor/filament/*/resources/views/` first.
+- Queue time limits are a chain: a job's `$timeout` < the Horizon supervisor
+  `timeout` (`config/horizon.php`) < the queue's `retry_after`
+  (`config/queue.php`). Horizon kills a worker it is scaling down once the
+  supervisor timeout passes, mid-job or not, and the job then fails as "has
+  been attempted too many times". Temp cleanup (`mgd.timeouts.stale_temp`)
+  also has to wait longer than the longest job. Raise a job's `$timeout` and
+  the rest have to follow; `tests/Unit/QueueTimeoutsTest.php` guards the order.
 - Cookie files under `storage/app/cookies/` are secrets: never render, log or
   copy their contents (only counts and domains).
 - `symfony/filesystem` looks unused, but production needs it: the container's

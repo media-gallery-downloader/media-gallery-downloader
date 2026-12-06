@@ -19,7 +19,14 @@ class ProcessDownloadJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public $timeout = 300; // 5 minutes
+    /**
+     * 2 hours. Longer than a single download may take
+     * (config mgd.timeouts.download), so a slow one ends with its own error
+     * and cleans up instead of the worker being killed. The Horizon
+     * supervisor timeout and the queue's retry_after have to stay above this:
+     * tests/Unit/QueueTimeoutsTest.php checks.
+     */
+    public $timeout = 7200;
 
     public $tries = 1; // Single attempt, failures are logged for manual retry
 
@@ -128,7 +135,7 @@ class ProcessDownloadJob implements ShouldQueue
         $this->attemptedMethod = 'direct';
         $downloadService->updateStatus($this->downloadId, 'downloading', ['method' => 'direct']);
         $directHandler = new DirectDownloadHandler;
-        $directHandler->setTimeout($this->timeout);
+        $directHandler->setTimeout((int) config('mgd.timeouts.download'));
 
         try {
             return $directHandler->download($this->url, $this->downloadId, $progressCallback);
@@ -234,10 +241,13 @@ class ProcessDownloadJob implements ShouldQueue
             storage_path('app/temp/direct_*'),
         ];
 
+        // These are every download's directories, not only this job's: leave
+        // the ones a job that is still running can be downloading into.
+        $cutoff = time() - (int) config('mgd.timeouts.stale_temp');
+
         foreach ($tempPatterns as $pattern) {
             foreach (glob($pattern, GLOB_ONLYDIR) as $dir) {
-                // Only clean up directories older than 5 minutes to avoid race conditions
-                if (filemtime($dir) < time() - 300) {
+                if (filemtime($dir) < $cutoff) {
                     array_map('unlink', glob($dir.'/*'));
                     @rmdir($dir);
                 }
