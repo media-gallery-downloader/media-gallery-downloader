@@ -187,6 +187,9 @@ download of the same URL resolves its failure record, and each Logs section has
 a **Clear all** action. A failed download started with one-off yt-dlp
 arguments shows them, since its retries use them again.
 
+Slow hosts are given time: a single download may run for up to 100 minutes
+before it is stopped and recorded as failed.
+
 ## Media Filenames
 
 Media is stored on disk using the item's title plus the unix timestamp (seconds)

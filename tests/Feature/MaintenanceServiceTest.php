@@ -227,6 +227,25 @@ describe('MaintenanceService', function () {
             @unlink($recentFile);
         });
 
+        // Jobs run for up to two hours, and a download's temp directory keeps
+        // the modification time of the moment the download started.
+        it('by default keeps a temp directory that a running job can still own', function () {
+            $inUse = storage_path('app/temp/ytdlp_in_use');
+            mkdir($inUse, 0755, true);
+            file_put_contents($inUse.'/video.mp4.part', 'partial');
+            touch($inUse, time() - 3700); // 61+ minutes old
+
+            $abandoned = storage_path('app/temp/ytdlp_abandoned');
+            mkdir($abandoned, 0755, true);
+            file_put_contents($abandoned.'/video.mp4.part', 'partial');
+            touch($abandoned, time() - config('mgd.timeouts.stale_temp') - 60);
+
+            app(MaintenanceService::class)->cleanupTempFiles();
+
+            expect($inUse.'/video.mp4.part')->toBeFile()
+                ->and($abandoned)->not->toBeDirectory();
+        });
+
         it('returns zero when temp directory does not exist', function () {
             expect(file_exists(storage_path('app/temp')))->toBeFalse();
 

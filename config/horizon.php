@@ -207,7 +207,11 @@ return [
             'maxJobs' => 0,
             'memory' => 128,
             'tries' => 1,
-            'timeout' => 60,
+            // A minute more than the longest job $timeout (2 hours). When the
+            // pool scales down, Horizon gives a worker this long to finish
+            // its job and then kills it, whatever the job's own $timeout
+            // says. Keep the queue's retry_after (config/queue.php) above it.
+            'timeout' => 7260,
             'nice' => 0,
         ],
     ],

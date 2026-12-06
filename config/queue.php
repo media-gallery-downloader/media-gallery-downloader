@@ -28,6 +28,13 @@ return [
     |
     */
 
+    // retry_after is how long a job may run before the queue takes its worker
+    // for dead and hands the job to another one. Jobs here run once
+    // (tries = 1), so a job handed over while it is still running fails as
+    // "has been attempted too many times". It has to stay above the longest
+    // job $timeout (2 hours) and the Horizon supervisor timeout (a minute
+    // more): tests/Unit/QueueTimeoutsTest.php checks.
+
     'connections' => [
 
         'sync' => [
@@ -39,7 +46,7 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 7320),
             'after_commit' => false,
         ],
 
@@ -67,7 +74,7 @@ return [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
             'queue' => env('REDIS_QUEUE', 'default'),
-            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 90),
+            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 7320),
             'block_for' => null,
             'after_commit' => false,
         ],
