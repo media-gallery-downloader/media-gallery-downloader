@@ -73,4 +73,15 @@ describe('MediaTranscoder::command', function () {
             ->and($c)->toContain('hvc1');
     });
 
+    it('nvenc decodes on the GPU but keeps the CPU fallback and 8-bit 4:2:0 output', function () {
+        $c = cmd('h264', 'nvenc');
+
+        expect(transcoderOption($c, '-hwaccel'))->toBe('cuda')
+            // An input option: it has to precede the input.
+            ->and(array_search('-hwaccel', $c, true))->toBeLessThan(array_search('-i', $c, true))
+            // Frames have to come back to system memory, so ffmpeg can still
+            // fall back to CPU decoding, autorotate and convert the pixel format.
+            ->and($c)->not->toContain('-hwaccel_output_format')
+            ->and(transcoderOption($c, '-pix_fmt'))->toBe('yuv420p');
+    });
 });

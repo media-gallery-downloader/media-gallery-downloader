@@ -80,7 +80,16 @@ class MediaTranscoder
             $encoder = $targetVideo === 'hevc' ? 'hevc_nvenc' : 'h264_nvenc';
 
             return array_merge([
-                'ffmpeg', '-y', '-i', $input,
+                // Decode on the GPU (NVDEC) too: 15-85% faster than CPU decode
+                // at 1080p. The frames are copied back to system memory (no
+                // -hwaccel_output_format cuda), so ffmpeg still falls back to
+                // CPU decoding for input NVDEC can't handle (e.g. H.264
+                // 10-bit/4:2:2/4:4:4, ProRes), still autorotates phone video,
+                // and -pix_fmt yuv420p still gives 8-bit 4:2:0. Keeping the
+                // frames on the GPU was only up to ~20% faster again, but failed
+                // on those inputs and when the decoder restarted mid-stream,
+                // and ignored the rotation.
+                'ffmpeg', '-y', '-hwaccel', 'cuda', '-i', $input,
                 '-map', '0:v:0?', '-map', '0:a:0?',
                 '-c:v', $encoder, '-preset', 'p5', '-rc', 'vbr', '-cq', $quality, '-pix_fmt', 'yuv420p',
             ], $this->tail($targetVideo, $output));

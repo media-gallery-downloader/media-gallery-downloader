@@ -299,6 +299,8 @@ Then enable your GPU:
 - **NVIDIA (NVENC):** works on the plain image — `ffmpeg`'s `*_nvenc` encoders
   load the host driver at runtime via the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
   Add the toolkit on the host + a GPU reservation in compose, then `--accel=nvenc`.
+  Decoding runs on the GPU as well (NVDEC) and falls back to the CPU for input
+  it can't decode (e.g. 10-bit or 4:2:2 H.264, ProRes).
 
 ```bash
 docker compose exec app php artisan media:reencode --shrink --accel=vaapi --min-size=1G
