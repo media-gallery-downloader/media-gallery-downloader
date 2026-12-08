@@ -48,6 +48,11 @@ class MediaTranscoder
      */
     public function command(string $input, string $output, string $targetVideo, string $accel, ?int $crf): array
     {
+        // One quality value (lower = better/larger) with the same per-codec
+        // default on every path: -crf (software), -cq (NVENC) and
+        // -global_quality (VAAPI).
+        $quality = (string) ($crf ?? ($targetVideo === 'hevc' ? 26 : 21));
+
         if ($accel === 'vaapi') {
             $device = (string) config('mgd.transcode.vaapi_device', '/dev/dri/renderD128');
             $encoder = $targetVideo === 'hevc' ? 'hevc_vaapi' : 'h264_vaapi';
@@ -58,29 +63,36 @@ class MediaTranscoder
                 '-i', $input,
                 '-map', '0:v:0?', '-map', '0:a:0?',
                 '-vf', 'format=nv12|vaapi,hwupload',
-                '-c:v', $encoder,
+                // The CRF value is passed 1:1 as the VAAPI quality. With no
+                // -rc_mode or -qp, ffmpeg picks ICQ (the driver's CRF-like
+                // constant-quality mode, which Intel's iHD driver has) and
+                // falls back to CQP with QP = this value where the driver
+                // has no ICQ (e.g. AMD's Mesa driver). The 0-51 scale is the
+                // same, but the result isn't: on Intel, ICQ at a given number
+                // gave roughly libx264/libx265's file size at that CRF with
+                // somewhat lower quality, while CQP at the same number gave
+                // files up to ~1.7x larger. See docs/CONFIGURATION.md.
+                '-c:v', $encoder, '-global_quality', $quality,
             ], $this->tail($targetVideo, $output));
         }
 
         if ($accel === 'nvenc') {
             $encoder = $targetVideo === 'hevc' ? 'hevc_nvenc' : 'h264_nvenc';
-            $cq = $crf ?? ($targetVideo === 'hevc' ? 26 : 21); // NVENC quality (-cq), akin to CRF
 
             return array_merge([
                 'ffmpeg', '-y', '-i', $input,
                 '-map', '0:v:0?', '-map', '0:a:0?',
-                '-c:v', $encoder, '-preset', 'p5', '-rc', 'vbr', '-cq', (string) $cq, '-pix_fmt', 'yuv420p',
+                '-c:v', $encoder, '-preset', 'p5', '-rc', 'vbr', '-cq', $quality, '-pix_fmt', 'yuv420p',
             ], $this->tail($targetVideo, $output));
         }
 
         // Software encode.
         $encoder = $targetVideo === 'hevc' ? 'libx265' : 'libx264';
-        $crf ??= $targetVideo === 'hevc' ? 26 : 21;
 
         return array_merge([
             'ffmpeg', '-y', '-i', $input,
             '-map', '0:v:0?', '-map', '0:a:0?',
-            '-c:v', $encoder, '-crf', (string) $crf, '-preset', 'medium', '-pix_fmt', 'yuv420p',
+            '-c:v', $encoder, '-crf', $quality, '-preset', 'medium', '-pix_fmt', 'yuv420p',
         ], $this->tail($targetVideo, $output));
     }
 

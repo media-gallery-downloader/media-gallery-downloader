@@ -272,7 +272,9 @@ docker compose exec app php artisan media:reencode --shrink --min-size=500M --dr
 ```
 
 `media:reencode` flags: `--id=` (limit to specific media IDs), `--to=h264|hevc`,
-`--min-size=` (e.g. `500M`, `2G`), `--crf=` (quality; lower = better/larger),
+`--min-size=` (e.g. `500M`, `2G`), `--crf=` (quality; lower = better/larger;
+defaults to 26 for HEVC and 21 for H.264 with every `--accel`, see
+[how hardware encoders read it](#how---crf-maps-onto-hardware-encoders)),
 `--accel=none|vaapi|nvenc`. The re-encoded file replaces the original in place
 (its size — and, if the container changed, its name/URL — are updated).
 
@@ -301,3 +303,27 @@ Then enable your GPU:
 ```bash
 docker compose exec app php artisan media:reencode --shrink --accel=vaapi --min-size=1G
 ```
+
+#### How `--crf` maps onto hardware encoders
+
+Every `--accel` takes the same `--crf` value and default, passed 1:1 to the
+encoder's own quality option:
+
+| `--accel` | ffmpeg option | What `--crf N` means |
+| --- | --- | --- |
+| `none` | `-crf N` | libx264 / libx265 constant rate factor |
+| `nvenc` | `-rc vbr -cq N` | NVENC constant-quality target |
+| `vaapi` | `-global_quality N` | ICQ (the driver's CRF-like constant-quality mode) at quality N where the driver supports it, as Intel's iHD driver does; otherwise CQP, a fixed quantizer (QP) of N, e.g. on AMD's Mesa driver |
+
+The scale is the same (0–51), but the same number doesn't give the same file:
+hardware encoders trade compression efficiency for speed. Measured on an Intel
+Iris Xe iGPU with two 1080p test clips:
+
+- **ICQ at the CRF number** (the `vaapi` default on Intel): 0.8–1.3× the size of
+  libx264/libx265 at that CRF, with somewhat lower quality (0.1–0.4 dB PSNR
+  below libx264, 0.2–1.9 dB below libx265).
+- **ICQ two below the CRF number** (e.g. `--crf=24` for HEVC): roughly
+  libx264/libx265 quality (within 0.6 dB) at 1.15–1.5× their size.
+- **CQP at the CRF number**: 1.0–1.7× the size, at −0.8 to +1.3 dB PSNR
+  against libx264/libx265. If CQP is what your driver uses and `--shrink` saves
+  less than expected, raise `--crf`.
