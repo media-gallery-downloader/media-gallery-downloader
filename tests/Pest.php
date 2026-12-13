@@ -2,7 +2,9 @@
 
 use App\Models\Site;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\GalleryDl\GalleryDl;
+use App\Services\Sites\SiteCookieCopy;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -113,6 +115,33 @@ function useTemporaryBackupsDirectory(): string
 function makeSite(string $name, array $domains, array $attributes = []): Site
 {
     return Site::create(['name' => $name, 'domains' => $domains, ...$attributes]);
+}
+
+/**
+ * A handler whose yt-dlp runs are the PHP code $code, run in the run's temp
+ * directory. With $title the metadata run is skipped and reports that title.
+ */
+function ytDlpHandlerRunning(string $code, ?string $title = null): YtDlpDownloadHandler
+{
+    return new class($code, $title) extends YtDlpDownloadHandler
+    {
+        public function __construct(private string $code, private ?string $title)
+        {
+            parent::__construct();
+        }
+
+        protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+        {
+            return $this->title === null
+                ? parent::fetchMetadata($url, $workingDirectory, $cookies)
+                : ['title' => $this->title];
+        }
+
+        protected function process(array $command, ?string $workingDirectory): Process
+        {
+            return new Process([PHP_BINARY, '-r', $this->code], $workingDirectory);
+        }
+    };
 }
 
 /**
