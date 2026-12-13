@@ -297,7 +297,8 @@ class BackupService extends BaseMaintenanceService
 
         foreach ($backupDb->query('SELECT * FROM media')->fetchAll(\PDO::FETCH_ASSOC) as $record) {
             $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
-            $result = $this->processBackupRecord($record, $albumId);
+            $tags = isset($record['id']) ? $this->backupTagNames($backupDb, Media::class, (int) $record['id']) : [];
+            $result = $this->processBackupRecord($record, $albumId, $tags);
             $imported += $result['imported'];
             $skipped += $result['skipped'];
             $queued += $result['queued'];
@@ -406,9 +407,12 @@ class BackupService extends BaseMaintenanceService
 
     /**
      * Process a single backup record for import; $albumId links it to its
-     * restored album, at its backed-up position.
+     * restored album, at its backed-up position, and a record it creates gets
+     * $tags.
+     *
+     * @param  list<string>  $tags
      */
-    protected function processBackupRecord(array $record, ?int $albumId = null): array
+    protected function processBackupRecord(array $record, ?int $albumId = null, array $tags = []): array
     {
         $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
 
@@ -452,6 +456,10 @@ class BackupService extends BaseMaintenanceService
         ]);
 
         $result['imported'] = 1;
+
+        if ($tags !== []) {
+            $media->attachTags($tags);
+        }
 
         // Check if file exists locally
         $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);

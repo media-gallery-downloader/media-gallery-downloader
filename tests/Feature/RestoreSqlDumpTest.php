@@ -39,7 +39,8 @@ it('restores media and albums from a SQL dump by column name', function (string 
         ->and($album->expected_count)->toBe(3)
         ->and($album->items->pluck('name')->all())->toBe(['Trip to O\'Hare "2026" (1)', 'Trip to O\'Hare "2026" (2)'])
         ->and($album->items->pluck('position')->all())->toBe([1, 2])
-        ->and($album->tags->pluck('name')->all())->toBe(['travel']);
+        ->and($album->tags->pluck('name')->all())->toBe(['travel'])
+        ->and(Media::where('name', 'Café ✨ (lights)')->sole()->tags->pluck('name')->all())->toBe(['night "lights"']);
     // No files came with the dump, so each restored item is fetched again.
     Queue::assertPushed(ProcessRestoreDownloadJob::class, 4);
 })->with('dumps');

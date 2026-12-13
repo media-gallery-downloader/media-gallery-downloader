@@ -153,3 +153,33 @@ it('restores an old backup without albums as before', function () {
         ->and(Media::whereNotNull('album_id')->count())->toBe(0)
         ->and(Media::pluck('name')->sort()->values()->all())->toBe(['Another', 'Old video']);
 });
+
+it('restores the tags on single media', function () {
+    $content = sqliteBackup($this->backupDir, [
+        backupMediaRow(22, 'A video', 'video/mp4', 'https://example.com/v/1', ['album_id' => null, 'position' => null]),
+        backupMediaRow(23, 'Untagged', 'video/mp4', 'https://example.com/v/2', ['album_id' => null, 'position' => null]),
+    ], albums: [], taggables: [
+        ['tag' => 'cats', 'type' => Media::class, 'id' => 22],
+        ['tag' => 'funny', 'type' => Media::class, 'id' => 22],
+    ]);
+
+    app(BackupService::class)->restoreFromBackup($content);
+
+    expect(Media::where('name', 'A video')->sole()->tags->pluck('name')->sort()->values()->all())->toBe(['cats', 'funny'])
+        ->and(Media::where('name', 'Untagged')->sole()->tags)->toBeEmpty();
+});
+
+it('leaves the tags of media that is already here as they are', function () {
+    $existing = Media::factory()->create(['name' => 'A video', 'size' => 122, 'source' => 'https://example.com/v/1']);
+    $existing->attachTags(['mine']);
+    $content = sqliteBackup($this->backupDir, [
+        backupMediaRow(22, 'A video', 'video/mp4', 'https://example.com/v/1', ['album_id' => null, 'position' => null]),
+    ], albums: [], taggables: [
+        ['tag' => 'cats', 'type' => Media::class, 'id' => 22],
+    ]);
+
+    $result = app(BackupService::class)->restoreFromBackup($content);
+
+    expect($result['duplicates'])->toBe(['A video'])
+        ->and($existing->fresh()->tags->pluck('name')->all())->toBe(['mine']);
+});
