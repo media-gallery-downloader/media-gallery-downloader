@@ -161,6 +161,18 @@ describe('ProcessRestoreDownloadJob yt-dlp command', function () {
                 ->not->toContain('WARNING'));
     });
 
+    it('says the site\'s cookies have expired when yt-dlp warned so and the restore download failed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
+
+        $job = restoreJobRunning(ytDlpRunFailingAfterExpiredCookies());
+
+        expect(fn () => restoreDownloadWithYtdlp($job, $this->runDir.'/restore'))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toStartWith('The Example site\'s cookies have expired. Paste fresh cookies from a logged-in browser into the Example site in Settings → Sites.')
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Sign in to confirm you\'re not a bot')
+                ->not->toContain('WARNING'));
+    });
+
     it('fails the restore download when the extra arguments are rejected', function () {
         fakeYtDlpArgumentHelper([
             'changed' => ['outtmpl'],

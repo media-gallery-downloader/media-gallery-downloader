@@ -29,6 +29,33 @@ function parseYtDlpError(string $output): string
     return callYtDlpHandler('parseError', $output);
 }
 
+/**
+ * A handler whose yt-dlp runs are the PHP code $code, run in the run's temp
+ * directory. With $title the metadata run is skipped and reports that title.
+ */
+function ytDlpHandlerRunning(string $code, ?string $title = null): YtDlpDownloadHandler
+{
+    return new class($code, $title) extends YtDlpDownloadHandler
+    {
+        public function __construct(private string $code, private ?string $title)
+        {
+            parent::__construct();
+        }
+
+        protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+        {
+            return $this->title === null
+                ? parent::fetchMetadata($url, $workingDirectory, $cookies)
+                : ['title' => $this->title];
+        }
+
+        protected function process(array $command, ?string $workingDirectory): Process
+        {
+            return new Process([PHP_BINARY, '-r', $this->code], $workingDirectory);
+        }
+    };
+}
+
 describe('YtDlpDownloadHandler commands', function () {
     beforeEach(function () {
         $this->cookiesDir = useTemporaryCookiesDirectory();
@@ -52,7 +79,7 @@ describe('YtDlpDownloadHandler commands', function () {
         $helper = fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
 
         expect(callYtDlpHandler('buildMetadataCommand', 'https://example.com/watch?v=1', $this->copy))->toBe([
-            'yt-dlp', '--no-playlist', '--no-warnings', '--dump-json',
+            'yt-dlp', '--no-playlist', '--dump-json',
             '--cookies', $this->copy->path,
             '--impersonate', 'firefox', '--add-headers', 'Referer: https://example.com',
             '--', 'https://example.com/watch?v=1',
@@ -219,6 +246,37 @@ describe('YtDlpDownloadHandler commands', function () {
                 ->not->toContain('WARNING'));
     });
 
+    it('says the site\'s cookies have expired when yt-dlp warned so and the metadata run failed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = ytDlpHandlerRunning(ytDlpRunFailingAfterExpiredCookies());
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toStartWith('The Example site\'s cookies have expired. Paste fresh cookies from a logged-in browser into the Example site in Settings → Sites.')
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Sign in to confirm you\'re not a bot')
+                ->not->toContain('WARNING'));
+    });
+
+    it('says the site\'s cookies have expired when yt-dlp warned so and the download failed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = ytDlpHandlerRunning(ytDlpRunFailingAfterExpiredCookies(), title: 'Clip');
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toStartWith('The Example site\'s cookies have expired.')
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Sign in to confirm you\'re not a bot')
+                ->not->toContain('WARNING'));
+    });
+
+    it('keeps the video when yt-dlp warned the cookies have expired but the download worked', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $warning = var_export(ytDlpExpiredCookiesWarning()."\n", true);
+        $handler = ytDlpHandlerRunning('file_put_contents("Clip.mp4", "video"); fwrite(STDERR, '.$warning.');', title: 'Clip');
+
+        expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip']);
+    });
+
     it('resolves cookies and arguments from the site URL when given', function () {
         fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
         $handler = new class extends YtDlpDownloadHandler
@@ -323,10 +381,17 @@ describe('YtDlpDownloadHandler error parsing', function () {
             ->not->toContain('impersonate');
     });
 
-    it('maps expired-cookie errors to a friendly message', function () {
-        expect(parseYtDlpError('The provided YouTube account cookies are no longer valid'))
-            ->toContain('cookies have expired')
-            ->toContain('Settings → Sites');
+    it('names the platform yt-dlp reported when no site covers the URL of a run whose cookies expired', function () {
+        $output = ytDlpExpiredCookiesWarning('Instagram')."\nERROR: [instagram] abc: Requested content is not available\n";
+
+        expect(callYtDlpHandler('parseError', $output, '', 'https://www.instagram.com/p/abc/'))
+            ->toStartWith('The Instagram cookies have expired. Paste fresh cookies from a logged-in browser into the site for this URL in Settings → Sites.')
+            ->toContain('yt-dlp error: ERROR: [instagram] abc: Requested content is not available');
+    });
+
+    it('does not take an error that mentions rotation for expired cookies', function () {
+        expect(parseYtDlpError('ERROR: [generic] abc: the video could not be rotated'))
+            ->toBe('yt-dlp error: ERROR: [generic] abc: the video could not be rotated');
     });
 
     it('maps age-restriction errors to a cookies hint', function () {

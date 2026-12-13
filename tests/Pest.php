@@ -116,6 +116,29 @@ function makeSite(string $name, array $domains, array $attributes = []): Site
 }
 
 /**
+ * yt-dlp's warning, word for word, when a site no longer accepts the login
+ * cookies it was given (yt_dlp/extractor/youtube/_base.py and
+ * yt_dlp/extractor/instagram.py).
+ */
+function ytDlpExpiredCookiesWarning(string $platform = 'YouTube'): string
+{
+    return $platform === 'YouTube'
+        ? 'WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure. For tips on how to effectively export YouTube cookies, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies .'
+        : 'WARNING: [instagram] The provided Instagram account cookies are no longer valid';
+}
+
+/**
+ * PHP code for a faked yt-dlp run (see ytDlpHandlerRunning() and
+ * restoreJobRunning()): yt-dlp warned the cookies have expired, then failed.
+ */
+function ytDlpRunFailingAfterExpiredCookies(): string
+{
+    $stderr = ytDlpExpiredCookiesWarning()."\nERROR: [youtube] abc: Sign in to confirm you're not a bot\n";
+
+    return 'fwrite(STDERR, '.var_export($stderr, true).'); exit(1);';
+}
+
+/**
  * A text SQL dump from tests/Fixtures/backups: real mysqldump and sqlite3
  * .dump output of the same rows (see SqlDumpTest).
  */

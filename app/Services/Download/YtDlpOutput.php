@@ -2,6 +2,8 @@
 
 namespace App\Services\Download;
 
+use App\Services\Sites\SiteResolver;
+
 /**
  * Making yt-dlp's error output safe to show and log.
  */
@@ -30,9 +32,30 @@ final class YtDlpOutput
     }
 
     /**
-     * $output without yt-dlp's warning lines. A failed download's message
-     * keeps to its errors: the download runs print warnings so that
-     * YtDlpCaptions can log the captions that failed.
+     * When a site stops accepting the login cookies it was given, yt-dlp only
+     * warns and carries on without a login, so a run that then fails most
+     * likely failed because of it. The hint names the site in Settings →
+     * Sites that holds the cookies for $url, or the platform yt-dlp named
+     * when no site covers it. Null when yt-dlp gave no such warning.
+     */
+    public static function expiredCookiesHint(string $output, string $url): ?string
+    {
+        if (! preg_match('/^WARNING: .*?The provided (\S+) account cookies are no longer valid/m', $output, $match)) {
+            return null;
+        }
+
+        $site = app(SiteResolver::class)->forUrl($url);
+
+        return $site !== null
+            ? "The {$site->name} site's cookies have expired. Paste fresh cookies from a logged-in browser into the {$site->name} site in Settings → Sites."
+            : "The {$match[1]} cookies have expired. Paste fresh cookies from a logged-in browser into the site for this URL in Settings → Sites.";
+    }
+
+    /**
+     * $output without yt-dlp's warning lines. A failed run's message keeps
+     * to its errors: the runs print warnings so that YtDlpCaptions can log
+     * the captions that failed and expiredCookiesHint can spot expired
+     * cookies.
      */
     public static function withoutWarnings(string $output): string
     {

@@ -219,7 +219,11 @@ class ProcessRestoreDownloadJob implements ShouldQueue
         }
 
         if (! $process->isSuccessful()) {
-            throw new \Exception('yt-dlp error: '.CommandSecrets::redact(YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($process->getErrorOutput())), $command));
+            $output = YtDlpOutput::withoutCookieLines($process->getErrorOutput());
+            $message = 'yt-dlp error: '.YtDlpOutput::withoutWarnings($output);
+            $expiredCookies = YtDlpOutput::expiredCookiesHint($output, $url);
+
+            throw new \Exception(CommandSecrets::redact($expiredCookies !== null ? "{$expiredCookies} {$message}" : $message, $command));
         }
 
         YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);

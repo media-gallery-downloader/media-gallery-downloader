@@ -113,7 +113,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         CommandSecrets::run($metadataProcess, $command);
 
         if (! $metadataProcess->isSuccessful()) {
-            throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
+            throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies), $this->settingsUrl($url)), $command));
         }
 
         $metadata = json_decode($metadataProcess->getOutput(), true);
@@ -147,7 +147,8 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         return [
             'yt-dlp',
             '--no-playlist',
-            '--no-warnings',
+            // No --no-warnings: yt-dlp only warns when the site's cookies have
+            // expired (see YtDlpOutput::expiredCookiesHint).
             '--dump-json',
             ...self::cookieArguments($cookies),
             // Extra arguments go last, right before "--" (which stops the
@@ -185,7 +186,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         });
 
         if (! $process->isSuccessful()) {
-            throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
+            throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies), $this->settingsUrl($url)), $command));
         }
 
         YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);
@@ -277,14 +278,19 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
     }
 
     /**
-     * Parse error output for user-friendly messages
+     * Parse error output for user-friendly messages. $settingsUrl is the URL
+     * whose site supplied the run's cookies.
      */
-    protected function parseError(string $errorOutput, string $noCookiesHint = ''): string
+    protected function parseError(string $errorOutput, string $noCookiesHint = '', string $settingsUrl = ''): string
     {
-        $errorOutput = YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($errorOutput));
+        $errorOutput = YtDlpOutput::withoutCookieLines($errorOutput);
+        $expiredCookies = YtDlpOutput::expiredCookiesHint($errorOutput, $settingsUrl);
+        $errorOutput = YtDlpOutput::withoutWarnings($errorOutput);
 
-        if (str_contains($errorOutput, 'cookies are no longer valid') || str_contains($errorOutput, 'rotated')) {
-            return 'YouTube cookies have expired. Paste fresh YouTube cookies into the YouTube site in Settings → Sites.';
+        if ($expiredCookies !== null) {
+            $errors = trim($errorOutput);
+
+            return $errors === '' ? $expiredCookies : "{$expiredCookies} yt-dlp error: {$errors}";
         }
 
         if (str_contains($errorOutput, 'Sign in to confirm your age')) {
