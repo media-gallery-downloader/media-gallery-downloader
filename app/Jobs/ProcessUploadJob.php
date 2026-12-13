@@ -11,6 +11,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
 class ProcessUploadJob implements ShouldQueue
@@ -79,7 +80,7 @@ class ProcessUploadJob implements ShouldQueue
         $uploadService->updateStatus($this->uploadId, 'processing', ['progress' => 10]);
 
         // Extract the archive
-        $extractor = new ArchiveExtractor;
+        $extractor = app(ArchiveExtractor::class);
         $extractor->extract($this->filePath, $this->extractDir);
 
         $uploadService->updateStatus($this->uploadId, 'processing', ['progress' => 30]);
@@ -135,8 +136,11 @@ class ProcessUploadJob implements ShouldQueue
             new \RecursiveDirectoryIterator($directory, \RecursiveDirectoryIterator::SKIP_DOTS)
         );
 
+        // Symlinks are skipped: one named like a video could point at any file
+        // the app can read, and importing it would copy that file into the
+        // library.
         foreach ($iterator as $file) {
-            if ($file->isFile() && UploadService::isVideoFile($file->getPathname())) {
+            if ($file->isFile() && ! $file->isLink() && UploadService::isVideoFile($file->getPathname())) {
                 $videoFiles[] = $file->getPathname();
             }
         }
@@ -172,35 +176,11 @@ class ProcessUploadJob implements ShouldQueue
      */
     private function cleanupExtractedFiles(): void
     {
+        // deleteDirectory() removes a symlink instead of following it, so a
+        // link the archive left behind can't take the cleanup outside.
         if ($this->extractDir && is_dir($this->extractDir)) {
-            $this->deleteDirectory($this->extractDir);
+            File::deleteDirectory($this->extractDir);
         }
-    }
-
-    /**
-     * Recursively delete a directory
-     */
-    private function deleteDirectory(string $dir): void
-    {
-        if (! is_dir($dir)) {
-            return;
-        }
-
-        $items = scandir($dir);
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-
-            $path = $dir.'/'.$item;
-            if (is_dir($path)) {
-                $this->deleteDirectory($path);
-            } else {
-                @unlink($path);
-            }
-        }
-
-        @rmdir($dir);
     }
 
     /**

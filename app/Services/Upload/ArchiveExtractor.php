@@ -26,15 +26,50 @@ class ArchiveExtractor
         $this->maxBytes = (int) config('mgd.downloads.max_archive_bytes', 0);
         $extension = $this->getExtension($filePath);
 
-        match ($extension) {
-            'zip' => $this->extractZip($filePath),
-            'tar' => $this->extractTar($filePath),
-            'tar.gz', 'tgz' => $this->extractTarGz($filePath),
-            'tar.bz2', 'tbz2' => $this->extractTarBz2($filePath),
-            '7z' => $this->extract7z($filePath),
-            'rar' => $this->extractRar($filePath),
-            default => throw new \Exception("Unsupported archive format: {$extension}"),
-        };
+        try {
+            match ($extension) {
+                'zip' => $this->extractZip($filePath),
+                'tar' => $this->extractTar($filePath),
+                'tar.gz', 'tgz' => $this->extractTarGz($filePath),
+                'tar.bz2', 'tbz2' => $this->extractTarBz2($filePath),
+                '7z' => $this->extract7z($filePath),
+                'rar' => $this->extractRar($filePath),
+                default => throw new \Exception("Unsupported archive format: {$extension}"),
+            };
+        } finally {
+            // An archive can carry symlinks, and unar keeps them even when they
+            // point outside the extraction folder (it turns hard links into
+            // symlinks as well). Whatever reads or deletes the extracted files
+            // must not be led out of the folder, so no symlink survives
+            // extraction, whether it worked or not.
+            $this->removeSymlinks($extractDir);
+        }
+    }
+
+    /**
+     * Delete every symlink under a directory without following any of them.
+     */
+    protected function removeSymlinks(string $dir): void
+    {
+        if (! is_dir($dir) || is_link($dir)) {
+            return;
+        }
+
+        // RecursiveDirectoryIterator doesn't descend into symlinked folders.
+        $links = [];
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ($items as $item) {
+            if ($item->isLink()) {
+                $links[] = $item->getPathname();
+            }
+        }
+
+        foreach ($links as $link) {
+            unlink($link);
+        }
     }
 
     /**
