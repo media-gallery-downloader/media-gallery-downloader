@@ -21,10 +21,12 @@ return [
         // Quality fallback chain
         'format_selector' => 'bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo[height<=720]+bestaudio/best[height<=720]/best',
 
-        // Additional options
+        // Captions: embedded in the video as well as kept beside it, and the
+        // site's own (speech-to-text, translations) when the uploader has
+        // none. Which languages, and whether at all: Settings (see
+        // YtDlpCaptions).
         'embed_subs' => true,
         'auto_subs' => true,
-        'sub_lang' => 'en',
     ],
 
     // Per-site cookie files (Settings → Sites), one per site, written 0600.

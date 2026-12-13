@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Album;
+use App\Models\CaptionSource;
 use App\Models\FailedDownload;
 use App\Models\Media;
 use App\Services\MaintenanceService;
@@ -114,6 +115,19 @@ describe('MaintenanceService', function () {
             Storage::disk('public')->assertMissing('media/orphaned.mp4');
             Storage::disk('public')->assertMissing('thumbnails/orphaned_thumb.jpg');
             Storage::disk('public')->assertExists('media/tracked.mp4');
+        });
+
+        it('keeps a video\'s caption files, and removes one whose video is gone', function () {
+            Storage::disk('public')->put('media/tracked.mp4', 'fake content');
+            Storage::disk('public')->put('media/tracked.en.vtt', "WEBVTT\n");
+            Storage::disk('public')->put('media/gone.en.vtt', "WEBVTT\n");
+            Media::factory()->create(['path' => 'media/tracked.mp4'])
+                ->captions()->create(['language' => 'en', 'source' => CaptionSource::Uploader, 'path' => 'media/tracked.en.vtt']);
+
+            app(MaintenanceService::class)->cleanupOrphanedFiles();
+
+            Storage::disk('public')->assertExists('media/tracked.en.vtt');
+            Storage::disk('public')->assertMissing('media/gone.en.vtt');
         });
 
         it('keeps files that match database entries', function () {

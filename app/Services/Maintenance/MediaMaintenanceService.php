@@ -2,6 +2,7 @@
 
 namespace App\Services\Maintenance;
 
+use App\Jobs\ExtractCaptionsJob;
 use App\Models\FailedDownload;
 use App\Models\Media;
 use App\Services\DownloadService;
@@ -97,6 +98,29 @@ class MediaMaintenanceService extends BaseMaintenanceService
         );
 
         return $results;
+    }
+
+    /**
+     * Queue an ExtractCaptionsJob for each video without caption files, to
+     * keep the captions embedded in it as caption files. Returns how many
+     * videos were queued.
+     */
+    public function queueCaptionExtraction(): int
+    {
+        $queued = 0;
+
+        Media::query()
+            ->where('mime_type', 'like', 'video/%')
+            ->whereDoesntHave('captions')
+            ->select('id')
+            ->chunkById(500, function ($videos) use (&$queued) {
+                foreach ($videos as $video) {
+                    ExtractCaptionsJob::dispatch($video->id)->onQueue('default');
+                    $queued++;
+                }
+            });
+
+        return $queued;
     }
 
     /**

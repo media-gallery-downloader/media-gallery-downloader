@@ -2,7 +2,9 @@
 
 use App\Models\Site;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\GalleryDl\GalleryDl;
+use App\Services\Sites\SiteCookieCopy;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -116,6 +118,71 @@ function makeSite(string $name, array $domains, array $attributes = []): Site
 }
 
 /**
+ * A handler whose yt-dlp runs are the PHP code $code, run in the run's temp
+ * directory. With $title the metadata run is skipped and reports that title.
+ */
+function ytDlpHandlerRunning(string $code, ?string $title = null): YtDlpDownloadHandler
+{
+    return new class($code, $title) extends YtDlpDownloadHandler
+    {
+        public function __construct(private string $code, private ?string $title)
+        {
+            parent::__construct();
+        }
+
+        protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+        {
+            return $this->title === null
+                ? parent::fetchMetadata($url, $workingDirectory, $cookies)
+                : ['title' => $this->title];
+        }
+
+        protected function process(array $command, ?string $workingDirectory): Process
+        {
+            return new Process([PHP_BINARY, '-r', $this->code], $workingDirectory);
+        }
+    };
+}
+
+/**
+ * yt-dlp's warning, word for word, when a site no longer accepts the login
+ * cookies it was given (yt_dlp/extractor/youtube/_base.py and
+ * yt_dlp/extractor/instagram.py).
+ */
+function ytDlpExpiredCookiesWarning(string $platform = 'YouTube'): string
+{
+    return $platform === 'YouTube'
+        ? 'WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure. For tips on how to effectively export YouTube cookies, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies .'
+        : 'WARNING: [instagram] The provided Instagram account cookies are no longer valid';
+}
+
+/**
+ * PHP code for a faked yt-dlp run (see ytDlpHandlerRunning() and
+ * restoreJobRunning()): yt-dlp saved Clip.mp4 with the uploader's English
+ * captions, and printed what it knew about them (see YtDlpCaptions).
+ */
+function ytDlpRunWritingCaptions(): string
+{
+    $metadata = json_encode([
+        'subtitles' => ['en' => [['ext' => 'json3', 'name' => 'English']]],
+        'requested_subtitles' => ['en' => ['ext' => 'vtt']],
+    ])."\n";
+
+    return 'file_put_contents("Clip.mp4", "video"); file_put_contents("Clip.en.vtt", "WEBVTT\n"); file_put_contents("mgd-captions.json", '.var_export($metadata, true).');';
+}
+
+/**
+ * PHP code for a faked yt-dlp run (see ytDlpHandlerRunning() and
+ * restoreJobRunning()): yt-dlp warned the cookies have expired, then failed.
+ */
+function ytDlpRunFailingAfterExpiredCookies(): string
+{
+    $stderr = ytDlpExpiredCookiesWarning()."\nERROR: [youtube] abc: Sign in to confirm you're not a bot\n";
+
+    return 'fwrite(STDERR, '.var_export($stderr, true).'); exit(1);';
+}
+
+/**
  * A text SQL dump from tests/Fixtures/backups: real mysqldump and sqlite3
  * .dump output of the same rows (see SqlDumpTest).
  */
@@ -173,4 +240,32 @@ function fakeGalleryDlProcesses(array $runs, ?ArrayObject $runConfigs = null): A
     ));
 
     return $commands;
+}
+
+/**
+ * Make $file, a one-second MP4 with a text caption track for each of
+ * $tracks: [language tag, name, caption text], named the way yt-dlp names
+ * them (MP4 keeps no stream title).
+ *
+ * @param  list<array{0: string, 1: string, 2: string}>  $tracks
+ */
+function videoWithCaptions(string $file, array $tracks): void
+{
+    $command = ['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=5'];
+    $options = [];
+
+    $srts = [];
+
+    foreach ($tracks as $i => [$language, $name, $text]) {
+        $srts[] = $srt = $file.".track{$i}.srt";
+        file_put_contents($srt, "1\n00:00:00,000 --> 00:00:00,900\n{$text}\n");
+        $command = [...$command, '-i', $srt];
+        $options = [...$options, '-map', (string) ($i + 1), "-metadata:s:s:{$i}", "language={$language}", "-metadata:s:s:{$i}", "handler_name={$name}"];
+    }
+
+    try {
+        (new Process([...$command, '-map', '0', ...$options, '-c:v', 'mpeg4', '-c:s', 'mov_text', $file]))->mustRun();
+    } finally {
+        array_map('unlink', $srts);
+    }
 }

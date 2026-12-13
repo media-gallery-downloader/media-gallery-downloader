@@ -2,20 +2,16 @@
 
 namespace App\Jobs;
 
-use App\Helpers\MimeTypeHelper;
 use App\Models\Media;
+use App\Services\Download\CaptionFiles;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\GallerySiteSettings;
-use App\Services\Download\YtDlpArguments;
-use App\Services\Download\YtDlpCaptions;
-use App\Services\Download\YtDlpOutput;
+use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\FaststartService;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\GalleryDl\GalleryDlItem;
 use App\Services\GalleryDl\GalleryDlRunOptions;
-use App\Services\Sites\SiteCookieCopy;
 use App\Services\ThumbnailService;
-use App\Support\CommandSecrets;
 use App\Support\Deadline;
 use App\Support\MediaFilename;
 use Illuminate\Bus\Queueable;
@@ -27,7 +23,6 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\File as FileFacade;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\Process\Process;
 
 /**
  * Job to download files for restored media records that have a source URL
@@ -92,6 +87,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
         // The download's temp directory, removed with whatever else the
         // download left in it (yt-dlp keeps the caption files it embedded).
         $tempDirectory = null;
+        $captions = [];
 
         try {
             // Images come back through gallery-dl, which saved them; videos
@@ -100,8 +96,13 @@ class ProcessRestoreDownloadJob implements ShouldQueue
                 $tempDirectory = storage_path('app/temp/gallerydl_restore_'.uniqid());
                 $downloadedPath = $this->downloadWithGalleryDl($media->source, $tempDirectory);
             } else {
+                // The way a regular download is made, with the source's
+                // site settings.
                 $tempDirectory = storage_path('app/temp/restore_'.uniqid());
-                $downloadedPath = $this->downloadWithYtdlp($media->source, $tempDirectory);
+                FileFacade::ensureDirectoryExists($tempDirectory);
+                $fetched = app(YtDlpDownloadHandler::class)->fetch($media->source, $tempDirectory);
+                $downloadedPath = $fetched['file'];
+                $captions = $fetched['captions'];
             }
 
             if (! $downloadedPath) {
@@ -132,6 +133,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
                 'url' => MediaFilename::urlFor($path),
                 'size' => Storage::disk('public')->size($path),
             ]);
+            CaptionFiles::store($media, $captions);
 
             // Generate thumbnail if needed
             if ($media->needsThumbnail()) {
@@ -191,96 +193,5 @@ class ProcessRestoreDownloadJob implements ShouldQueue
                     ?? throw new \Exception('gallery-dl did not save the image'.($errorOutput !== '' ? ': '.$errorOutput : ''));
             },
         );
-    }
-
-    /**
-     * Download a video with yt-dlp into $tempDir, which the caller removes.
-     */
-    private function downloadWithYtdlp(string $url, string $tempDir): string
-    {
-        if (! file_exists($tempDir)) {
-            mkdir($tempDir, 0755, true);
-        }
-
-        $outputTemplate = $tempDir.'/%(title)s.%(ext)s';
-
-        // yt-dlp works on a private copy of the site's cookies (see
-        // SiteCookieCopy), written back (and removed) right after the run.
-        $cookies = app(YtDlpArguments::class)->copyCookies($url, $tempDir);
-
-        try {
-            // Run in the temp directory so nothing lands in the app's working directory.
-            $command = $this->buildCommand($url, $outputTemplate, $cookies);
-            $process = $this->process($command, $tempDir);
-            $process->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.download', 600)));
-            CommandSecrets::run($process, $command);
-        } finally {
-            $cookies?->writeBack();
-        }
-
-        if (! $process->isSuccessful()) {
-            throw new \Exception('yt-dlp error: '.CommandSecrets::redact(YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($process->getErrorOutput())), $command));
-        }
-
-        YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);
-
-        $files = glob($tempDir.'/*');
-        if (empty($files)) {
-            throw new \Exception('No files were downloaded');
-        }
-
-        // Find video file
-        foreach ($files as $file) {
-            $mime = MimeTypeHelper::getMimeTypeFromExtension(pathinfo($file, PATHINFO_EXTENSION));
-            if (str_starts_with($mime, 'video/')) {
-                return $file;
-            }
-        }
-
-        throw new \Exception('No video file found in download');
-    }
-
-    /**
-     * The process that runs $command.
-     *
-     * @param  list<string>  $command
-     */
-    protected function process(array $command, string $workingDirectory): Process
-    {
-        return new Process($command, $workingDirectory);
-    }
-
-    /**
-     * Build the yt-dlp command for a restore download, with the same cookies
-     * and validated extra arguments as a regular download.
-     *
-     * @return list<string>
-     */
-    private function buildCommand(string $url, string $outputTemplate, ?SiteCookieCopy $cookies = null): array
-    {
-        $arguments = app(YtDlpArguments::class);
-
-        // No --no-warnings: the captions yt-dlp could not download are only
-        // reported as warnings (see YtDlpCaptions).
-        $command = [
-            'yt-dlp',
-            '--no-playlist',
-            '--merge-output-format',
-            config('mgd.video_quality.format', 'mp4'),
-            '-f',
-            config(
-                'mgd.video_quality.format_selector',
-                'bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo[height<=720]+bestaudio/best[height<=720]/best'
-            ),
-            '-o',
-            $outputTemplate,
-            ...($cookies !== null ? ['--cookies', $cookies->path] : []),
-            ...YtDlpCaptions::arguments(),
-        ];
-
-        // Extra arguments go last, right before "--" (which stops the URL -
-        // here the restored record's source - from ever being read as an
-        // option) and the URL.
-        return [...$command, ...$arguments->extraArguments($url), '--', $url];
     }
 }

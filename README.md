@@ -10,6 +10,7 @@ A web application built with Laravel and FrankenPHP for downloading and managing
 - **Image Galleries**: Imgur albums, Reddit galleries and other posts [gallery-dl](https://codeberg.org/mikf/gallery-dl) supports are saved as albums you step through; single images are saved as images (see [Galleries and Images](docs/CONFIGURATION.md#galleries-and-images))
 - **Direct File Upload**: Upload videos, or archives of them, to the gallery
 - **Gallery Management**: Organize downloaded media in a gallery interface
+- **Captions**: Downloaded videos keep their captions in the languages you choose, the uploader's or the site's, embedded and as WebVTT files beside them; the captions embedded in older videos can be copied out too (see [Captions](docs/CONFIGURATION.md#captions))
 - **Readable Filenames**: Files are stored as `<title>-<timestamp>.<ext>` (see [Media Filenames](docs/CONFIGURATION.md#media-filenames))
 - **High Performance**: Built on FrankenPHP for optimal performance
 - **Secure**: Rootless containerized deployment with proper security headers

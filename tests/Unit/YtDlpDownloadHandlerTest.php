@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\CaptionSource;
+use App\Services\Download\DownloadedCaption;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpCaptions;
@@ -7,9 +9,12 @@ use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
 use App\Support\Deadline;
+use App\Support\MediaFilename;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
@@ -52,7 +57,7 @@ describe('YtDlpDownloadHandler commands', function () {
         $helper = fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
 
         expect(callYtDlpHandler('buildMetadataCommand', 'https://example.com/watch?v=1', $this->copy))->toBe([
-            'yt-dlp', '--no-playlist', '--no-warnings', '--dump-json',
+            'yt-dlp', '--no-playlist', '--dump-json',
             '--cookies', $this->copy->path,
             '--impersonate', 'firefox', '--add-headers', 'Referer: https://example.com',
             '--', 'https://example.com/watch?v=1',
@@ -168,7 +173,7 @@ describe('YtDlpDownloadHandler commands', function () {
         $at = array_search('--ignore-errors', $command, true);
 
         expect($at)->toBeInt()
-            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments())))->toBe(YtDlpCaptions::arguments())
+            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments('/tmp/x'))))->toBe(YtDlpCaptions::arguments('/tmp/x'))
             ->and($at)->toBeLessThan(array_search('--impersonate', $command, true));
     });
 
@@ -189,7 +194,7 @@ describe('YtDlpDownloadHandler commands', function () {
         };
 
         expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
-            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip']);
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip', 'captions' => []]);
         Log::shouldHaveReceived('warning')->once()->withArgs(
             fn (string $message, array $context) => $context === [
                 'url' => 'https://example.com/watch?v=1',
@@ -217,6 +222,90 @@ describe('YtDlpDownloadHandler commands', function () {
             ->toThrow(fn (Exception $e) => expect($e->getMessage())
                 ->toContain('yt-dlp error: ERROR: [youtube] abc: Video unavailable')
                 ->not->toContain('WARNING'));
+    });
+
+    it('says the site\'s cookies have expired when yt-dlp warned so and the metadata run failed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = ytDlpHandlerRunning(ytDlpRunFailingAfterExpiredCookies());
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toStartWith('The Example site\'s cookies have expired. Paste fresh cookies from a logged-in browser into the Example site in Settings → Sites.')
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Sign in to confirm you\'re not a bot')
+                ->not->toContain('WARNING'));
+    });
+
+    it('says the site\'s cookies have expired when yt-dlp warned so and the download failed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = ytDlpHandlerRunning(ytDlpRunFailingAfterExpiredCookies(), title: 'Clip');
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toStartWith('The Example site\'s cookies have expired.')
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Sign in to confirm you\'re not a bot')
+                ->not->toContain('WARNING'));
+    });
+
+    it('keeps the video when yt-dlp warned the cookies have expired but the download worked', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $warning = var_export(ytDlpExpiredCookiesWarning()."\n", true);
+        $handler = ytDlpHandlerRunning('file_put_contents("Clip.mp4", "video"); fwrite(STDERR, '.$warning.');', title: 'Clip');
+
+        expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip', 'captions' => []]);
+    });
+
+    it('returns the captions yt-dlp wrote with the video', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+
+        $fetched = ytDlpHandlerRunning(ytDlpRunWritingCaptions(), title: 'Clip')->fetch('https://example.com/watch?v=1', $this->runDir);
+
+        expect($fetched['captions'])->toEqual([
+            new DownloadedCaption($this->runDir.'/Clip.en.vtt', 'en', 'English', CaptionSource::Uploader),
+        ]);
+    });
+
+    it('keeps the captions of the video it stores', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        Storage::fake('public');
+        Queue::fake();
+
+        $media = ytDlpHandlerRunning(ytDlpRunWritingCaptions(), title: 'Clip')->download('https://example.com/watch?v=1', 'dl-1');
+
+        $caption = $media->captions()->sole();
+        expect($caption->language)->toBe('en')
+            ->and($caption->source)->toBe(CaptionSource::Uploader)
+            ->and($caption->path)->toBe(dirname($media->path).'/'.MediaFilename::captionName($media->file_name, 'en'))
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n");
+    });
+
+    it('asks for the caption tracks it chose from the video\'s metadata', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $commands = new ArrayObject;
+        $handler = new class($commands) extends YtDlpDownloadHandler
+        {
+            public function __construct(private ArrayObject $commands)
+            {
+                parent::__construct();
+            }
+
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                return ['title' => 'Clip', 'language' => 'de', 'subtitles' => [], 'automatic_captions' => ['de-orig' => [], 'en' => []]];
+            }
+
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                $this->commands[] = $command;
+
+                return new Process([PHP_BINARY, '-r', 'file_put_contents("Clip.mp4", "video");'], $workingDirectory);
+            }
+        };
+
+        $handler->fetch('https://example.com/watch?v=1', $this->runDir);
+
+        $command = $commands[0];
+        expect($command[array_search('--sub-langs', $command, true) + 1])->toBe('en,de-orig');
     });
 
     it('resolves cookies and arguments from the site URL when given', function () {
@@ -323,10 +412,17 @@ describe('YtDlpDownloadHandler error parsing', function () {
             ->not->toContain('impersonate');
     });
 
-    it('maps expired-cookie errors to a friendly message', function () {
-        expect(parseYtDlpError('The provided YouTube account cookies are no longer valid'))
-            ->toContain('cookies have expired')
-            ->toContain('Settings → Sites');
+    it('names the platform yt-dlp reported when no site covers the URL of a run whose cookies expired', function () {
+        $output = ytDlpExpiredCookiesWarning('Instagram')."\nERROR: [instagram] abc: Requested content is not available\n";
+
+        expect(callYtDlpHandler('parseError', $output, '', 'https://www.instagram.com/p/abc/'))
+            ->toStartWith('The Instagram cookies have expired. Paste fresh cookies from a logged-in browser into the site for this URL in Settings → Sites.')
+            ->toContain('yt-dlp error: ERROR: [instagram] abc: Requested content is not available');
+    });
+
+    it('does not take an error that mentions rotation for expired cookies', function () {
+        expect(parseYtDlpError('ERROR: [generic] abc: the video could not be rotated'))
+            ->toBe('yt-dlp error: ERROR: [generic] abc: the video could not be rotated');
     });
 
     it('maps age-restriction errors to a cookies hint', function () {

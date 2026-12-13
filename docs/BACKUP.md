@@ -49,6 +49,9 @@ To restore your media database from a backup:
   here (the same post), the restored items join it
 - **Tags** come back on the albums and media the restore adds; albums and media
   already here keep the tags they have
+- **Captions** come back with their video: a video whose file is here gets
+  back the caption files that are here too, and a video downloaded again
+  brings its captions with it
 - The restore process is additive - it won't delete any existing data
 - **Notifications** show a summary of imported, queued, skipped duplicates, and skipped no-source records
 
@@ -68,7 +71,8 @@ To migrate your media library to a new server (e.g., Synology NAS):
 1. **On the old server:**
    - Create a fresh backup via Settings → Maintenance → Run Now
    - Download the backup file
-   - Copy your `storage/app/data/media/` directory (the actual video files)
+   - Copy your `storage/app/data/media/` directory (the actual video files and
+     their caption files)
 
 2. **On the new server:**
    - Set up the application following the Quick Start guide

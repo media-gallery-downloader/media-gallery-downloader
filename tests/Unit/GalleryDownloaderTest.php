@@ -1,7 +1,9 @@
 <?php
 
 use App\Models\Album;
+use App\Models\CaptionSource;
 use App\Models\Media;
+use App\Services\Download\DownloadedCaption;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\GalleryDownloader;
 use App\Services\Download\GalleryPlan;
@@ -81,16 +83,16 @@ function fakeGalleryDlDownloads(array $skip = [], string $errorOutput = ''): Arr
 }
 
 /**
- * A yt-dlp handler whose fetch() records its calls and writes a fake mp4, or
- * throws $error.
+ * A yt-dlp handler whose fetch() records its calls and writes a fake mp4
+ * (with English captions when $withCaptions), or throws $error.
  */
-function fakeYtDlpFetches(?string $error = null): ArrayObject
+function fakeYtDlpFetches(?string $error = null, bool $withCaptions = false): ArrayObject
 {
     $calls = new ArrayObject;
 
-    app()->instance(YtDlpDownloadHandler::class, new class($calls, $error) extends YtDlpDownloadHandler
+    app()->instance(YtDlpDownloadHandler::class, new class($calls, $error, $withCaptions) extends YtDlpDownloadHandler
     {
-        public function __construct(private ArrayObject $calls, private ?string $error)
+        public function __construct(private ArrayObject $calls, private ?string $error, private bool $withCaptions)
         {
             parent::__construct();
         }
@@ -104,8 +106,13 @@ function fakeYtDlpFetches(?string $error = null): ArrayObject
             }
 
             file_put_contents($tempDir.'/video.mp4', 'fake video bytes');
+            $captions = [];
+            if ($this->withCaptions) {
+                file_put_contents($tempDir.'/video.en.vtt', "WEBVTT\n");
+                $captions[] = new DownloadedCaption($tempDir.'/video.en.vtt', 'en', 'English', CaptionSource::Uploader);
+            }
 
-            return ['file' => $tempDir.'/video.mp4', 'title' => 'DASHPlaylist'];
+            return ['file' => $tempDir.'/video.mp4', 'title' => 'DASHPlaylist', 'captions' => $captions];
         }
     });
 
@@ -177,6 +184,20 @@ describe('GalleryDownloader albums', function () {
             ->and($result->saved)->toBe(4)
             ->and(Album::sole()->items[3]->mime_type)->toBe('video/mp4')
             ->and(Album::sole()->items[3]->source)->toBe('https://v.redd.it/abc/DASHPlaylist.mpd');
+    });
+
+    it('keeps the captions of a video item fetched with yt-dlp', function () {
+        fakeGalleryDlDownloads();
+        fakeYtDlpFetches(withCaptions: true);
+
+        downloadGallery(albumPlan('mixed'));
+
+        $video = Album::sole()->items[3];
+        $caption = $video->captions()->sole();
+        expect($caption->language)->toBe('en')
+            ->and($caption->label)->toBe('English')
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n")
+            ->and(Album::sole()->items[0]->captions()->count())->toBe(0);
     });
 
     it('downloads each linked post\'s items from that post\'s URL, with its own site settings', function () {

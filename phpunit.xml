@@ -23,6 +23,10 @@
         <env name="APP_MAINTENANCE_DRIVER" value="file" />
         <env name="BCRYPT_ROUNDS" value="4" />
         <env name="CACHE_STORE" value="array" />
+        <!-- Also in $_SERVER, which Laravel reads first: the dev container
+             sets CACHE_STORE=redis, and tests must not read or leave locks
+             and values in the dev stack's cache. -->
+        <server name="CACHE_STORE" value="array" />
         <env name="DB_CONNECTION" value="sqlite" />
         <env name="DB_DATABASE" value="storage/app/db/testing.sqlite" />
         <!-- WAL is for prod concurrency; the test DB is single-connection and

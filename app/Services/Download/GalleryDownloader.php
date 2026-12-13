@@ -131,12 +131,13 @@ class GalleryDownloader
             }
 
             try {
-                $file = $item->needsYtDlp()
+                $fetched = $item->needsYtDlp()
                     ? $this->fetchWithYtDlp($item, $url, $options, $directory, function () use (&$done, $report) {
                         $done++;
                         $report();
                     })
-                    : $this->galleryDl->fileFor($item, $directory);
+                    : null;
+                $file = $fetched['file'] ?? $this->galleryDl->fileFor($item, $directory);
 
                 if ($file === null) {
                     throw new GalleryDlException("gallery-dl did not save item {$item->index}".($errorOutput !== '' ? ': '.$errorOutput : ''));
@@ -145,7 +146,8 @@ class GalleryDownloader
                 // The title is cut first, so a long one keeps the item's number.
                 $suffix = " ({$item->index})";
                 $name = ColumnText::fit($album->title, ColumnText::STRING - mb_strlen($suffix)).$suffix;
-                $this->storer->store($file, $name, $item->fileUrl(), null, $album, $item->index);
+                $media = $this->storer->store($file, $name, $item->fileUrl(), null, $album, $item->index);
+                CaptionFiles::store($media, $fetched['captions'] ?? []);
             } catch (DeadlinePassedException) {
                 $outOfTime = true;
             } catch (Throwable $e) {
@@ -239,8 +241,9 @@ class GalleryDownloader
 
     /**
      * @param  callable(): void  $onDone
+     * @return array{file: string, title: string, captions: list<DownloadedCaption>}
      */
-    private function fetchWithYtDlp(GalleryDlItem $item, string $postUrl, DownloadOptions $options, string $directory, callable $onDone): string
+    private function fetchWithYtDlp(GalleryDlItem $item, string $postUrl, DownloadOptions $options, string $directory, callable $onDone): array
     {
         $itemDirectory = sprintf('%s/ytdl_%04d', $directory, $item->index);
         File::ensureDirectoryExists($itemDirectory);
@@ -250,6 +253,6 @@ class GalleryDownloader
             ->fetch($item->fileUrl(), $itemDirectory, null, self::sourceOf($item, $postUrl));
         $onDone();
 
-        return $fetched['file'];
+        return $fetched;
     }
 }

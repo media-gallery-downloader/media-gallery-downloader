@@ -2,172 +2,125 @@
 
 use App\Jobs\ProcessDownloadJob;
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\CaptionSource;
 use App\Models\Media;
-use App\Services\Download\InvalidYtDlpArgumentsException;
-use App\Services\Download\YtDlpCaptions;
+use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\GalleryDl\GalleryDlPost;
 use App\Services\GalleryDl\GalleryDlRunOptions;
-use App\Services\Sites\SiteCookieCopy;
-use App\Settings\MaintenanceSettings;
 use App\Support\Deadline;
+use App\Support\MediaFilename;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
 
-function restoreJobCommand(string $url = 'https://example.com/watch?v=1', ?SiteCookieCopy $cookies = null): array
-{
-    $job = new ProcessRestoreDownloadJob(1);
-
-    return (new ReflectionMethod($job, 'buildCommand'))->invoke($job, $url, '/tmp/restore/%(title)s.%(ext)s', $cookies);
-}
-
 /**
- * A restore job whose yt-dlp run is the PHP code $code, run in the run's
- * temp directory.
+ * A restore job whose yt-dlp runs are the PHP code $code, run in the
+ * download's temp directory by the yt-dlp download handler (see
+ * ytDlpHandlerRunning()), as if the video were titled "Clip".
  */
 function restoreJobRunning(string $code, int $mediaId = 1): ProcessRestoreDownloadJob
 {
-    return new class($mediaId, $code) extends ProcessRestoreDownloadJob
-    {
-        public function __construct(int $mediaId, private string $code)
-        {
-            parent::__construct($mediaId);
-        }
+    app()->instance(YtDlpDownloadHandler::class, ytDlpHandlerRunning($code, title: 'Clip'));
 
-        protected function process(array $command, string $workingDirectory): Process
-        {
-            return new Process([PHP_BINARY, '-r', $this->code], $workingDirectory);
-        }
-    };
+    return new ProcessRestoreDownloadJob($mediaId);
 }
 
-function restoreDownloadWithYtdlp(ProcessRestoreDownloadJob $job, string $tempDir, string $url = 'https://example.com/watch?v=1'): string
-{
-    return (new ReflectionMethod(ProcessRestoreDownloadJob::class, 'downloadWithYtdlp'))->invoke($job, $url, $tempDir);
-}
-
-describe('ProcessRestoreDownloadJob yt-dlp command', function () {
+describe('ProcessRestoreDownloadJob videos', function () {
     beforeEach(function () {
+        Storage::fake('public');
         $this->cookiesDir = useTemporaryCookiesDirectory();
-        $this->runDir = storage_path('framework/testing/run_'.str_replace('.', '', uniqid('', true)));
-        File::ensureDirectoryExists($this->runDir);
-        $this->site = makeSite('Example', ['example.com']);
-        $this->site->storeCookies(".example.com\tTRUE\t/\tTRUE\t9999999999\tsession\tx\n");
-
-        $settings = app(MaintenanceSettings::class);
-        $settings->ytdlp_extra_args = '--add-headers "Referer: https://example.com"';
-        $settings->save();
+        makeSite('Example', ['example.com'])->storeCookies(".example.com\tTRUE\t/\tTRUE\t9999999999\tsession\tx\n");
+        $this->media = Media::factory()->create([
+            'name' => 'Clip',
+            'mime_type' => 'video/mp4',
+            'source' => 'https://example.com/watch?v=1',
+            'path' => 'media/missing.mp4',
+        ]);
+        $this->restoreFolders = fn () => glob(storage_path('app/temp/restore_*'), GLOB_ONLYDIR) ?: [];
     });
 
     afterEach(function () {
         File::deleteDirectory($this->cookiesDir);
-        File::deleteDirectory($this->runDir);
     });
 
-    it('gives yt-dlp the run\'s copy of the site cookies', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
-        $copy = SiteCookieCopy::create($this->site, $this->runDir);
+    it('downloads the video again the way a regular download does, with its source\'s site settings', function () {
+        $calls = new ArrayObject;
+        app()->instance(YtDlpDownloadHandler::class, new class($calls) extends YtDlpDownloadHandler
+        {
+            public function __construct(private ArrayObject $calls)
+            {
+                parent::__construct();
+            }
 
-        expect(restoreJobCommand('https://example.com/watch?v=1', $copy))->toContain('--cookies', $copy->path)
-            ->and(restoreJobCommand('https://other.example.net/v'))->not->toContain('--cookies');
-    });
+            public function fetch(string $url, string $tempDir, ?callable $progressCallback = null, ?string $siteUrl = null): array
+            {
+                $this->calls[] = ['url' => $url, 'siteUrl' => $siteUrl, 'tempDir' => basename($tempDir)];
+                file_put_contents($tempDir.'/Clip.mp4', 'video');
 
-    it('adds the validated extra arguments right before the URL', function () {
-        $helper = fakeYtDlpArgumentHelper(['changed' => ['headers']]);
+                return ['file' => $tempDir.'/Clip.mp4', 'title' => 'Clip', 'captions' => []];
+            }
+        });
 
-        expect(array_slice(restoreJobCommand(), -4))->toBe([
-            '--add-headers', 'Referer: https://example.com', '--', 'https://example.com/watch?v=1',
-        ])->and($helper)->toHaveCount(1);
-    });
+        (new ProcessRestoreDownloadJob($this->media->id))->handle();
 
-    it('asks for captions the way a regular download does', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
-
-        $command = restoreJobCommand();
-        $at = array_search('--ignore-errors', $command, true);
-
-        expect($at)->toBeInt()
-            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments())))->toBe(YtDlpCaptions::arguments());
-    });
-
-    it('keeps the video when yt-dlp could not download a caption, and logs the caption', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
-        Log::spy();
-
-        $file = restoreDownloadWithYtdlp(restoreJobRunning(
-            'file_put_contents("Clip.mp4", "video"); fwrite(STDERR, "WARNING: Unable to download video subtitles for \'en\': HTTP Error 429: Too Many Requests\n");'
-        ), $this->runDir.'/restore');
-
-        expect($file)->toBe($this->runDir.'/restore/Clip.mp4');
-        Log::shouldHaveReceived('warning')->once()->withArgs(
-            fn (string $message, array $context) => $context === [
-                'url' => 'https://example.com/watch?v=1',
-                'error' => "Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests",
-            ]
-        );
+        expect($calls)->toHaveCount(1)
+            ->and($calls[0]['url'])->toBe('https://example.com/watch?v=1')
+            ->and($calls[0]['siteUrl'])->toBeNull()
+            ->and($calls[0]['tempDir'])->toStartWith('restore_')
+            ->and(Storage::disk('public')->get($this->media->fresh()->path))->toBe('video');
     });
 
     it('restores a video and leaves no temp folder behind, caption files included', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
-        Storage::fake('public');
-        $media = Media::factory()->create([
-            'name' => 'Clip',
-            'mime_type' => 'video/mp4',
-            'source' => 'https://example.com/watch?v=1',
-            'path' => 'media/missing.mp4',
-        ]);
-        $restoreFolders = fn () => glob(storage_path('app/temp/restore_*'), GLOB_ONLYDIR) ?: [];
-        $before = $restoreFolders();
+        fakeYtDlpArgumentHelper(['changed' => []]);
+        $before = ($this->restoreFolders)();
 
         // yt-dlp keeps the caption files it embedded when asked for --write-subs.
-        restoreJobRunning('file_put_contents("Clip.mp4", "video"); file_put_contents("Clip.en.vtt", "WEBVTT\n");', $media->id)->handle();
+        restoreJobRunning('file_put_contents("Clip.mp4", "video"); file_put_contents("Clip.en.vtt", "WEBVTT\n");', $this->media->id)->handle();
 
-        expect($media->fresh()->path)->not->toBe('media/missing.mp4')
-            ->and(Storage::disk('public')->exists($media->fresh()->path))->toBeTrue()
-            ->and($restoreFolders())->toBe($before);
+        expect($this->media->fresh()->path)->not->toBe('media/missing.mp4')
+            ->and(Storage::disk('public')->exists($this->media->fresh()->path))->toBeTrue()
+            ->and(($this->restoreFolders)())->toBe($before);
+    });
+
+    it('brings the video\'s captions back with it', function () {
+        fakeYtDlpArgumentHelper(['changed' => []]);
+
+        restoreJobRunning(ytDlpRunWritingCaptions(), $this->media->id)->handle();
+
+        $media = $this->media->fresh();
+        $caption = $media->captions()->sole();
+        expect($caption->language)->toBe('en')
+            ->and($caption->label)->toBe('English')
+            ->and($caption->source)->toBe(CaptionSource::Uploader)
+            ->and($caption->path)->toBe(dirname($media->path).'/'.MediaFilename::captionName($media->file_name, 'en'))
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n");
     });
 
     it('leaves no temp folder behind when the video download fails', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
-        Storage::fake('public');
-        $media = Media::factory()->create([
-            'name' => 'Clip',
-            'mime_type' => 'video/mp4',
-            'source' => 'https://example.com/watch?v=1',
-            'path' => 'media/missing.mp4',
-        ]);
-        $restoreFolders = fn () => glob(storage_path('app/temp/restore_*'), GLOB_ONLYDIR) ?: [];
-        $before = $restoreFolders();
+        fakeYtDlpArgumentHelper(['changed' => []]);
+        $before = ($this->restoreFolders)();
 
-        restoreJobRunning('file_put_contents("Clip.en.vtt", "WEBVTT\n"); fwrite(STDERR, "ERROR: [youtube] abc: Video unavailable\n"); exit(1);', $media->id)->handle();
+        restoreJobRunning('file_put_contents("Clip.en.vtt", "WEBVTT\n"); fwrite(STDERR, "ERROR: [youtube] abc: Video unavailable\n"); exit(1);', $this->media->id)->handle();
 
-        expect($media->fresh()->path)->toBe('media/missing.mp4')
-            ->and($restoreFolders())->toBe($before);
+        expect($this->media->fresh()->path)->toBe('media/missing.mp4')
+            ->and(($this->restoreFolders)())->toBe($before);
     });
 
-    it('keeps yt-dlp\'s warnings out of the message of a failed restore download', function () {
-        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
+    it('logs why the download failed in the words a regular download uses', function () {
+        fakeYtDlpArgumentHelper(['changed' => []]);
+        Log::spy();
 
-        $job = restoreJobRunning('fwrite(STDERR, "WARNING: [youtube] Falling back to generic n function search\nERROR: [youtube] abc: Video unavailable\n"); exit(1);');
+        restoreJobRunning(ytDlpRunFailingAfterExpiredCookies(), $this->media->id)->handle();
 
-        expect(fn () => restoreDownloadWithYtdlp($job, $this->runDir.'/restore'))
-            ->toThrow(fn (Exception $e) => expect($e->getMessage())
-                ->toContain('yt-dlp error: ERROR: [youtube] abc: Video unavailable')
-                ->not->toContain('WARNING'));
-    });
-
-    it('fails the restore download when the extra arguments are rejected', function () {
-        fakeYtDlpArgumentHelper([
-            'changed' => ['outtmpl'],
-            'used' => [['token' => '-o', 'option' => '-o', 'dest' => 'outtmpl']],
-        ]);
-
-        expect(fn () => restoreJobCommand())->toThrow(InvalidYtDlpArgumentsException::class, '-o is not allowed');
+        Log::shouldHaveReceived('error')->once()->withArgs(
+            fn (string $message, array $context) => $message === 'ProcessRestoreDownloadJob: Download failed'
+                && str_starts_with($context['error'], 'The Example site\'s cookies have expired.')
+                && ! str_contains($context['error'], 'WARNING')
+        );
     });
 });
 

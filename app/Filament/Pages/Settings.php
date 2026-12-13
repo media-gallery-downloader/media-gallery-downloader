@@ -44,6 +44,9 @@ class Settings extends Page implements HasForms
 
         $data = [
             'ytdlp_extra_args' => $settings->ytdlp_extra_args ?? '',
+            'captions_enabled' => $settings->captions_enabled,
+            'caption_languages' => $settings->caption_languages,
+            'captions_own_language' => $settings->captions_own_language,
             'ytdlp_schedule_time' => $settings->ytdlp_schedule_time,
             'deno_schedule_time' => $settings->deno_schedule_time ?? null,
             'gallerydl_schedule_time' => $settings->gallerydl_schedule_time ?? null,
@@ -116,6 +119,9 @@ class Settings extends Page implements HasForms
     {
         $extraArgs = (string) ($this->data['ytdlp_extra_args'] ?? '');
         $this->resetErrorBag('data.ytdlp_extra_args');
+        $this->resetErrorBag('data.caption_languages');
+        $captionsEnabled = (bool) ($this->data['captions_enabled'] ?? true);
+        $captionLanguages = $this->captionLanguages($captionsEnabled);
 
         // Checked with yt-dlp's own option parser; they're checked again before every run.
         try {
@@ -127,9 +133,39 @@ class Settings extends Page implements HasForms
         $settings = app(MaintenanceSettings::class);
 
         $settings->ytdlp_extra_args = $extraArgs;
+        $settings->captions_enabled = $captionsEnabled;
+        $settings->caption_languages = $captionLanguages;
+        $settings->captions_own_language = (bool) ($this->data['captions_own_language'] ?? true);
         $settings->save();
 
         Notification::make()->title('Configuration saved')->success()->send();
+    }
+
+    /**
+     * The caption languages entered, in order: language codes such as en, de
+     * or pt-BR, which yt-dlp can't read as a pattern (see YtDlpCaptions). At
+     * least one while captions are on.
+     *
+     * @return list<string>
+     */
+    private function captionLanguages(bool $captionsEnabled): array
+    {
+        $languages = array_values(array_unique(array_filter(
+            array_map(fn (mixed $language) => trim((string) $language), (array) ($this->data['caption_languages'] ?? [])),
+            fn (string $language) => $language !== '',
+        )));
+
+        foreach ($languages as $language) {
+            if (preg_match('/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/', $language) !== 1) {
+                throw ValidationException::withMessages(['data.caption_languages' => "\"{$language}\" is not a language code. Use codes such as en, de or pt-BR."]);
+            }
+        }
+
+        if ($captionsEnabled && $languages === []) {
+            throw ValidationException::withMessages(['data.caption_languages' => 'Add a language, or turn captions off.']);
+        }
+
+        return $languages;
     }
 
     public function runYtdlpUpdate(): void
@@ -328,6 +364,20 @@ class Settings extends Page implements HasForms
             Notification::make()
                 ->title('Thumbnails regenerated')
                 ->body("{$results['success']} success, {$results['failed']} failed")
+                ->success()
+                ->send();
+        } catch (\Exception $e) {
+            Notification::make()->title('Error')->body($e->getMessage())->danger()->send();
+        }
+    }
+
+    public function runCaptionExtraction(): void
+    {
+        try {
+            $queued = app(MaintenanceService::class)->queueCaptionExtraction();
+            Notification::make()
+                ->title('Caption extraction queued')
+                ->body("Queued {$queued} videos without caption files.")
                 ->success()
                 ->send();
         } catch (\Exception $e) {
@@ -562,6 +612,21 @@ class Settings extends Page implements HasForms
                         ->placeholder("--limit-rate 1M\n--add-headers \"Referer: https://example.com\"")
                         ->rows(4)
                         ->columnSpanFull(),
+
+                    Forms\Components\Toggle::make('captions_enabled')
+                        ->label('Download captions')
+                        ->helperText('Keep the captions of videos downloaded with yt-dlp: embedded in the video, and as WebVTT files beside it.'),
+
+                    Forms\Components\TagsInput::make('caption_languages')
+                        ->label('Caption languages')
+                        ->helperText(new HtmlString('Language codes such as <code>en</code>, <code>de</code> or <code>pt-BR</code>, in order of preference; drag to reorder. Use the two-letter <a href="https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes" target="_blank" class="text-primary-600 dark:text-primary-400 underline hover:no-underline">language codes</a>, with a <a href="https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2" target="_blank" class="text-primary-600 dark:text-primary-400 underline hover:no-underline">country code</a> after a hyphen for a region. A video gets the uploader\'s captions in each language, or else the site\'s own (speech-to-text, machine translation). <code>en</code> also takes regional ones such as <code>en-GB</code>. YouTube often refuses machine translations; a refused one is skipped.'))
+                        ->placeholder('Add a language code')
+                        ->reorderable()
+                        ->columnSpanFull(),
+
+                    Forms\Components\Toggle::make('captions_own_language')
+                        ->label('Also keep captions in the video\'s own language')
+                        ->helperText('A German video brings back German captions as well as the languages above.'),
 
                     Forms\Components\Actions::make([
                         Forms\Components\Actions\Action::make('save_configuration')

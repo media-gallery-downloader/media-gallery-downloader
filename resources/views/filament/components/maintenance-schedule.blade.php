@@ -375,6 +375,20 @@
                 </td>
             </tr>
 
+            {{-- Caption Extraction Row (run on demand only) --}}
+            <tr>
+                <td class="align-middle py-3">
+                    <div class="font-medium text-gray-950 dark:text-white">Caption extraction</div>
+                    <div class="text-sm text-gray-500 dark:text-gray-400">Copy captions embedded in videos to caption files the player can show.</div>
+                </td>
+                <td colspan="8" class="align-middle py-3 px-2 text-sm text-gray-500 dark:text-gray-400">Needed once, for videos downloaded before mgd kept caption files.</td>
+                <td class="align-middle py-3">
+                    <div class="flex gap-1">
+                        <x-filament::button wire:click="runCaptionExtraction" icon="heroicon-m-play" size="xs">Run Now</x-filament::button>
+                    </div>
+                </td>
+            </tr>
+
             {{-- yt-dlp Update Row --}}
             <tr>
                 <td class="align-middle py-3">

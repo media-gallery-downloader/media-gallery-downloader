@@ -248,6 +248,72 @@ and **Settings → Maintenance** can update it on a schedule. An update replaces
 the installed copy only when its checksum matches the one PyPI publishes and it
 runs here.
 
+## Captions
+
+Videos downloaded with yt-dlp come with captions when the site has them. Each
+caption is kept twice: embedded in the video file, for video players that read
+embedded captions, and as a WebVTT file beside the video, named after it:
+
+```text
+My Day at the Zoo-1749134400.mp4
+My Day at the Zoo-1749134400.en.vtt
+My Day at the Zoo-1749134400.de-orig.vtt
+```
+
+**Settings → Configuration** chooses which:
+
+- **Download captions** turns them on or off.
+- **Caption languages** is a list of language codes, such as `en`, `de` or
+  `pt-BR`, in order of preference. English is the default. For each language a
+  video gets the uploader's captions, or else the site's own: its
+  speech-to-text, or a machine translation of it. `en` also takes regional
+  captions such as `en-GB`, and TikTok's `eng-US`; `pt-BR` takes only
+  Brazilian Portuguese. Use the two-letter [language codes][iso-639], with a
+  [country code][iso-3166] after a hyphen for a region.
+- **Also keep captions in the video's own language** adds the language the
+  video is in, so a German video brings back German as well as English. On
+  YouTube that is the uploader's German captions, or else YouTube's own German
+  speech-to-text (`de-orig`).
+
+[iso-639]: https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes
+[iso-3166]: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2
+
+A caption the site refuses is logged and skipped, and the video is kept
+without it. YouTube often refuses machine translations with "HTTP Error 429".
+
+A site or a single download can ask for other captions with `--sub-langs` in
+its yt-dlp arguments, which replaces the languages above for those downloads.
+yt-dlp reads each code there as a pattern that must match a whole code, so
+`en` doesn't take `en-GB`, and `en.*` takes every code that starts with
+`en`:
+
+```text
+--sub-langs en.*,de
+```
+
+The caption files go with their video. Deleting the video deletes them, a
+backup records them, and a video that a restore downloads again brings its
+captions back. `media:reencode` keeps only a video's picture and sound, so a
+re-encoded video's captions are in its caption files only.
+
+### Captions Embedded in Older Videos
+
+Videos downloaded before mgd kept caption files may have their captions
+embedded only, where the browser player can't show them. **Caption
+extraction** in **Settings → Maintenance** copies them out to caption files,
+or from the command line:
+
+```bash
+docker compose exec app php artisan media:extract-captions
+```
+
+It queues a job for each video without caption files, so a large library
+works through the queue in the background, and it can run again safely. Each
+text caption track becomes a caption file named after its language tag
+(`eng` becomes `en`), one per language. Picture-based subtitles, such as
+those ripped from DVDs and Blu-rays, are skipped, as are videos that already
+have caption files.
+
 ## Failed Downloads & Retries
 
 Downloads that fail are recorded on the **Logs** page, and a red badge on its

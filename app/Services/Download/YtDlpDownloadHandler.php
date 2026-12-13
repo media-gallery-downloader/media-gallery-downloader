@@ -54,8 +54,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
 
         try {
             $fetched = $this->fetch($url, $tempDir, $progressCallback);
+            $media = $this->storeAndCreateMedia($fetched['file'], $fetched['title'], $url);
+            CaptionFiles::store($media, $fetched['captions']);
 
-            return $this->storeAndCreateMedia($fetched['file'], $fetched['title'], $url);
+            return $media;
         } finally {
             $this->cleanupTempDirectory($tempDir);
         }
@@ -63,11 +65,12 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
 
     /**
      * Run yt-dlp on $url into $tempDir (metadata, then the download) and
-     * return the downloaded video and its title. Cookies and extra arguments
+     * return the downloaded video, its title and its captions (see
+     * YtDlpCaptions::found). Cookies and extra arguments
      * are those of $siteUrl when given: a Reddit post's video is fetched from
      * v.redd.it with the post's site settings.
      *
-     * @return array{file: string, title: string}
+     * @return array{file: string, title: string, captions: list<DownloadedCaption>}
      */
     public function fetch(string $url, string $tempDir, ?callable $progressCallback = null, ?string $siteUrl = null): array
     {
@@ -83,9 +86,9 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             $metadata = $this->fetchMetadata($url, $tempDir, $cookies);
             $videoTitle = $metadata['fulltitle'] ?? $metadata['title'];
 
-            $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies);
+            $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies, $metadata);
 
-            return ['file' => $downloadedFile, 'title' => (string) $videoTitle];
+            return ['file' => $downloadedFile, 'title' => (string) $videoTitle, 'captions' => YtDlpCaptions::found($downloadedFile)];
         } finally {
             $cookies?->writeBack();
             $this->siteUrl = null;
@@ -113,7 +116,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         CommandSecrets::run($metadataProcess, $command);
 
         if (! $metadataProcess->isSuccessful()) {
-            throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
+            throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies), $this->settingsUrl($url)), $command));
         }
 
         $metadata = json_decode($metadataProcess->getOutput(), true);
@@ -147,7 +150,8 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         return [
             'yt-dlp',
             '--no-playlist',
-            '--no-warnings',
+            // No --no-warnings: yt-dlp only warns when the site's cookies have
+            // expired (see YtDlpOutput::expiredCookiesHint).
             '--dump-json',
             ...self::cookieArguments($cookies),
             // Extra arguments go last, right before "--" (which stops the
@@ -167,9 +171,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         string $downloadId,
         ?callable $progressCallback,
         ?SiteCookieCopy $cookies = null,
+        array $metadata = [],
     ): string {
         $outputTemplate = $tempDir.'/%(title)s.%(ext)s';
-        $command = $this->buildDownloadCommand($url, $outputTemplate, $cookies);
+        $command = $this->buildDownloadCommand($url, $outputTemplate, $cookies, $metadata);
 
         // Run in the temp directory so nothing lands in the app's working directory.
         $process = $this->process($command, $tempDir);
@@ -185,7 +190,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         });
 
         if (! $process->isSuccessful()) {
-            throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
+            throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies), $this->settingsUrl($url)), $command));
         }
 
         YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);
@@ -205,9 +210,12 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
     }
 
     /**
-     * Build the yt-dlp download command
+     * Build the yt-dlp download command. $metadata is yt-dlp's metadata for
+     * the video, which the captions to ask for are chosen from.
+     *
+     * @param  array<string, mixed>  $metadata
      */
-    protected function buildDownloadCommand(string $url, string $outputTemplate, ?SiteCookieCopy $cookies = null): array
+    protected function buildDownloadCommand(string $url, string $outputTemplate, ?SiteCookieCopy $cookies = null, array $metadata = []): array
     {
         $preferredFormat = config(
             'mgd.video_quality.format_selector',
@@ -230,7 +238,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // Add cookie arguments
         $command = array_merge($command, self::cookieArguments($cookies));
 
-        $command = array_merge($command, YtDlpCaptions::arguments());
+        $command = array_merge($command, YtDlpCaptions::arguments(dirname($outputTemplate), $metadata));
 
         // Extra arguments go last, right before "--" (which stops the URL
         // from ever being read as an option) and the URL: they can override
@@ -277,14 +285,19 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
     }
 
     /**
-     * Parse error output for user-friendly messages
+     * Parse error output for user-friendly messages. $settingsUrl is the URL
+     * whose site supplied the run's cookies.
      */
-    protected function parseError(string $errorOutput, string $noCookiesHint = ''): string
+    protected function parseError(string $errorOutput, string $noCookiesHint = '', string $settingsUrl = ''): string
     {
-        $errorOutput = YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($errorOutput));
+        $errorOutput = YtDlpOutput::withoutCookieLines($errorOutput);
+        $expiredCookies = YtDlpOutput::expiredCookiesHint($errorOutput, $settingsUrl);
+        $errorOutput = YtDlpOutput::withoutWarnings($errorOutput);
 
-        if (str_contains($errorOutput, 'cookies are no longer valid') || str_contains($errorOutput, 'rotated')) {
-            return 'YouTube cookies have expired. Paste fresh YouTube cookies into the YouTube site in Settings → Sites.';
+        if ($expiredCookies !== null) {
+            $errors = trim($errorOutput);
+
+            return $errors === '' ? $expiredCookies : "{$expiredCookies} yt-dlp error: {$errors}";
         }
 
         if (str_contains($errorOutput, 'Sign in to confirm your age')) {

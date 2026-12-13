@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\CaptionSource;
 use App\Models\Media;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -54,6 +55,19 @@ describe('media:rename-files', function () {
             ->and(Storage::disk('public')->exists($oldFile))->toBeFalse()
             ->and(Storage::disk('public')->exists($media->thumbnail_path))->toBeTrue()
             ->and(Storage::disk('public')->exists($oldThumb))->toBeFalse();
+    });
+
+    it('renames the caption files of a uuid record with it', function () {
+        $media = seedUuidMedia();
+        $old = 'media/'.pathinfo($media->file_name, PATHINFO_FILENAME).'.en.vtt';
+        Storage::disk('public')->put($old, "WEBVTT\n");
+        $caption = $media->captions()->create(['language' => 'en', 'label' => 'English', 'source' => CaptionSource::Embedded, 'path' => $old]);
+
+        $this->artisan('media:rename-files')->assertSuccessful();
+
+        expect($caption->refresh()->path)->toBe('media/My Day at the Zoo-1749134400.en.vtt')
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n")
+            ->and(Storage::disk('public')->exists($old))->toBeFalse();
     });
 
     it('is idempotent - a second run renames nothing', function () {

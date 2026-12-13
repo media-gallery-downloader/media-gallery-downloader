@@ -4,6 +4,7 @@ namespace App\Services\Maintenance;
 
 use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
+use App\Models\CaptionSource;
 use App\Models\Media;
 use App\Services\ThumbnailService;
 use App\Settings\MaintenanceSettings;
@@ -251,7 +252,7 @@ class BackupService extends BaseMaintenanceService
      */
     protected function restoreFromSqlDump(string $sqlContent): array
     {
-        $tables = SqlDump::read($sqlContent, ['media', 'albums', 'tags', 'taggables']);
+        $tables = SqlDump::read($sqlContent, ['media', 'albums', 'tags', 'taggables', 'captions']);
 
         if (! isset($tables['media'])) {
             throw new RuntimeException('This file is neither an mgd SQLite backup nor a SQL dump with a media table.');
@@ -298,7 +299,8 @@ class BackupService extends BaseMaintenanceService
         foreach ($backupDb->query('SELECT * FROM media')->fetchAll(\PDO::FETCH_ASSOC) as $record) {
             $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
             $tags = isset($record['id']) ? $this->backupTagNames($backupDb, Media::class, (int) $record['id']) : [];
-            $result = $this->processBackupRecord($record, $albumId, $tags);
+            $captions = isset($record['id']) ? $this->backupCaptions($backupDb, (int) $record['id']) : [];
+            $result = $this->processBackupRecord($record, $albumId, $tags, $captions);
             $imported += $result['imported'];
             $skipped += $result['skipped'];
             $queued += $result['queued'];
@@ -397,6 +399,24 @@ class BackupService extends BaseMaintenanceService
         return $names;
     }
 
+    /**
+     * The caption rows a backup gives one media record; none from a backup
+     * that predates captions.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function backupCaptions(\PDO $backupDb, int $mediaId): array
+    {
+        if (! $this->backupHasTable($backupDb, 'captions')) {
+            return [];
+        }
+
+        $stmt = $backupDb->prepare('SELECT * FROM captions WHERE media_id = ? ORDER BY id');
+        $stmt->execute([$mediaId]);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
     private function backupHasTable(\PDO $backupDb, string $table): bool
     {
         $stmt = $backupDb->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
@@ -408,11 +428,13 @@ class BackupService extends BaseMaintenanceService
     /**
      * Process a single backup record for import; $albumId links it to its
      * restored album, at its backed-up position, and a record it creates gets
-     * $tags.
+     * $tags. Of its $captions (backup rows), those whose files are here come
+     * back with a file that is here; a video fetched again brings its own.
      *
      * @param  list<string>  $tags
+     * @param  list<array<string, mixed>>  $captions
      */
-    protected function processBackupRecord(array $record, ?int $albumId = null, array $tags = []): array
+    protected function processBackupRecord(array $record, ?int $albumId = null, array $tags = [], array $captions = []): array
     {
         $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
 
@@ -469,6 +491,18 @@ class BackupService extends BaseMaintenanceService
         }
 
         if ($fileExists) {
+            foreach ($captions as $caption) {
+                $path = (string) ($caption['path'] ?? '');
+                if ($path !== '' && Storage::disk('public')->exists($path)) {
+                    $media->captions()->create([
+                        'language' => (string) ($caption['language'] ?? ''),
+                        'label' => ($caption['label'] ?? null) ?: null,
+                        'source' => CaptionSource::tryFrom((string) ($caption['source'] ?? '')) ?? CaptionSource::Automatic,
+                        'path' => $path,
+                    ]);
+                }
+            }
+
             // Regenerate thumbnail if needed
             if ($media->needsThumbnail()) {
                 $thumbnailPath = $this->thumbnailService->generateThumbnail($record['path'], $record['mime_type']);
