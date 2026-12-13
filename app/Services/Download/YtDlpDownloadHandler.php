@@ -188,6 +188,8 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
         }
 
+        YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);
+
         $files = glob($tempDir.'/*');
         if (empty($files)) {
             throw new \Exception('No files were downloaded');
@@ -212,10 +214,11 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             'bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo[height<=720]+bestaudio/best[height<=720]/best'
         );
 
+        // No --no-warnings: the captions yt-dlp could not download are only
+        // reported as warnings (see YtDlpCaptions).
         $command = [
             'yt-dlp',
             '--no-playlist',
-            '--no-warnings',
             '--merge-output-format',
             config('mgd.video_quality.format', 'mp4'),
             '-f',
@@ -227,16 +230,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // Add cookie arguments
         $command = array_merge($command, self::cookieArguments($cookies));
 
-        // Add subtitle options
-        if (config('mgd.video_quality.embed_subs', true)) {
-            $command[] = '--embed-subs';
-        }
-
-        if (config('mgd.video_quality.auto_subs', true)) {
-            $command[] = '--write-auto-subs';
-            $command[] = '--sub-langs';
-            $command[] = config('mgd.video_quality.sub_lang', 'en');
-        }
+        $command = array_merge($command, YtDlpCaptions::arguments());
 
         // Extra arguments go last, right before "--" (which stops the URL
         // from ever being read as an option) and the URL: they can override
@@ -287,7 +281,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
      */
     protected function parseError(string $errorOutput, string $noCookiesHint = ''): string
     {
-        $errorOutput = YtDlpOutput::withoutCookieLines($errorOutput);
+        $errorOutput = YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($errorOutput));
 
         if (str_contains($errorOutput, 'cookies are no longer valid') || str_contains($errorOutput, 'rotated')) {
             return 'YouTube cookies have expired. Paste fresh YouTube cookies into the YouTube site in Settings → Sites.';

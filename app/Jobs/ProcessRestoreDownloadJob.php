@@ -7,6 +7,7 @@ use App\Models\Media;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\GallerySiteSettings;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Download\YtDlpCaptions;
 use App\Services\Download\YtDlpOutput;
 use App\Services\FaststartService;
 use App\Services\GalleryDl\GalleryDl;
@@ -88,16 +89,19 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             'name' => $media->name,
         ]);
 
-        $galleryDirectory = null;
+        // The download's temp directory, removed with whatever else the
+        // download left in it (yt-dlp keeps the caption files it embedded).
+        $tempDirectory = null;
 
         try {
             // Images come back through gallery-dl, which saved them; videos
             // through yt-dlp, as always.
             if (str_starts_with((string) $media->mime_type, 'image/')) {
-                $galleryDirectory = storage_path('app/temp/gallerydl_restore_'.uniqid());
-                $downloadedPath = $this->downloadWithGalleryDl($media->source, $galleryDirectory);
+                $tempDirectory = storage_path('app/temp/gallerydl_restore_'.uniqid());
+                $downloadedPath = $this->downloadWithGalleryDl($media->source, $tempDirectory);
             } else {
-                $downloadedPath = $this->downloadWithYtdlp($media->source);
+                $tempDirectory = storage_path('app/temp/restore_'.uniqid());
+                $downloadedPath = $this->downloadWithYtdlp($media->source, $tempDirectory);
             }
 
             if (! $downloadedPath) {
@@ -152,8 +156,8 @@ class ProcessRestoreDownloadJob implements ShouldQueue
 
             // Don't retry - the restore service will show failed downloads
         } finally {
-            if ($galleryDirectory !== null) {
-                FileFacade::deleteDirectory($galleryDirectory);
+            if ($tempDirectory !== null) {
+                FileFacade::deleteDirectory($tempDirectory);
             }
         }
     }
@@ -190,65 +194,60 @@ class ProcessRestoreDownloadJob implements ShouldQueue
     }
 
     /**
-     * Download using yt-dlp
+     * Download a video with yt-dlp into $tempDir, which the caller removes.
      */
-    private function downloadWithYtdlp(string $url): string
+    private function downloadWithYtdlp(string $url, string $tempDir): string
     {
-        $tempDir = storage_path('app/temp/restore_'.uniqid());
         if (! file_exists($tempDir)) {
             mkdir($tempDir, 0755, true);
         }
 
+        $outputTemplate = $tempDir.'/%(title)s.%(ext)s';
+
+        // yt-dlp works on a private copy of the site's cookies (see
+        // SiteCookieCopy), written back (and removed) right after the run.
+        $cookies = app(YtDlpArguments::class)->copyCookies($url, $tempDir);
+
         try {
-            $outputTemplate = $tempDir.'/%(title)s.%(ext)s';
-
-            // yt-dlp works on a private copy of the site's cookies (see
-            // SiteCookieCopy), written back (and removed) right after the run.
-            $cookies = app(YtDlpArguments::class)->copyCookies($url, $tempDir);
-
-            try {
-                // Run in the temp directory so nothing lands in the app's working directory.
-                $command = $this->buildCommand($url, $outputTemplate, $cookies);
-                $process = new Process($command, $tempDir);
-                $process->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.download', 600)));
-                CommandSecrets::run($process, $command);
-            } finally {
-                $cookies?->writeBack();
-            }
-
-            if (! $process->isSuccessful()) {
-                throw new \Exception('yt-dlp error: '.CommandSecrets::redact(YtDlpOutput::withoutCookieLines($process->getErrorOutput()), $command));
-            }
-
-            $files = glob($tempDir.'/*');
-            if (empty($files)) {
-                throw new \Exception('No files were downloaded');
-            }
-
-            // Find video file
-            $downloadedFile = null;
-            foreach ($files as $file) {
-                $ext = pathinfo($file, PATHINFO_EXTENSION);
-                $mime = MimeTypeHelper::getMimeTypeFromExtension($ext);
-                if (str_starts_with($mime, 'video/')) {
-                    $downloadedFile = $file;
-                    break;
-                }
-            }
-
-            if (! $downloadedFile) {
-                throw new \Exception('No video file found in download');
-            }
-
-            return $downloadedFile;
-        } catch (\Exception $e) {
-            // Clean up temp directory
-            if (file_exists($tempDir)) {
-                array_map('unlink', glob($tempDir.'/*'));
-                @rmdir($tempDir);
-            }
-            throw $e;
+            // Run in the temp directory so nothing lands in the app's working directory.
+            $command = $this->buildCommand($url, $outputTemplate, $cookies);
+            $process = $this->process($command, $tempDir);
+            $process->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.download', 600)));
+            CommandSecrets::run($process, $command);
+        } finally {
+            $cookies?->writeBack();
         }
+
+        if (! $process->isSuccessful()) {
+            throw new \Exception('yt-dlp error: '.CommandSecrets::redact(YtDlpOutput::withoutWarnings(YtDlpOutput::withoutCookieLines($process->getErrorOutput())), $command));
+        }
+
+        YtDlpCaptions::logFailures($process->getErrorOutput(), $url, $command);
+
+        $files = glob($tempDir.'/*');
+        if (empty($files)) {
+            throw new \Exception('No files were downloaded');
+        }
+
+        // Find video file
+        foreach ($files as $file) {
+            $mime = MimeTypeHelper::getMimeTypeFromExtension(pathinfo($file, PATHINFO_EXTENSION));
+            if (str_starts_with($mime, 'video/')) {
+                return $file;
+            }
+        }
+
+        throw new \Exception('No video file found in download');
+    }
+
+    /**
+     * The process that runs $command.
+     *
+     * @param  list<string>  $command
+     */
+    protected function process(array $command, string $workingDirectory): Process
+    {
+        return new Process($command, $workingDirectory);
     }
 
     /**
@@ -261,10 +260,11 @@ class ProcessRestoreDownloadJob implements ShouldQueue
     {
         $arguments = app(YtDlpArguments::class);
 
+        // No --no-warnings: the captions yt-dlp could not download are only
+        // reported as warnings (see YtDlpCaptions).
         $command = [
             'yt-dlp',
             '--no-playlist',
-            '--no-warnings',
             '--merge-output-format',
             config('mgd.video_quality.format', 'mp4'),
             '-f',
@@ -275,17 +275,8 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             '-o',
             $outputTemplate,
             ...($cookies !== null ? ['--cookies', $cookies->path] : []),
+            ...YtDlpCaptions::arguments(),
         ];
-
-        if (config('mgd.video_quality.embed_subs', true)) {
-            $command[] = '--embed-subs';
-        }
-
-        if (config('mgd.video_quality.auto_subs', true)) {
-            $command[] = '--write-auto-subs';
-            $command[] = '--sub-langs';
-            $command[] = config('mgd.video_quality.sub_lang', 'en');
-        }
 
         // Extra arguments go last, right before "--" (which stops the URL -
         // here the restored record's source - from ever being read as an
