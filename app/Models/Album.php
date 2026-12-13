@@ -143,6 +143,7 @@ class Album extends Model
         return $this->itemCount() < $this->expected_count;
     }
 
+    #[\Override]
     protected static function booted(): void
     {
         // Each item is deleted through its model so its file and thumbnail go too.

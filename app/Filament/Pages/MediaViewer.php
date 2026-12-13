@@ -76,6 +76,7 @@ class MediaViewer extends Page
         return $this->media->album->title ?? $this->media->name;
     }
 
+    #[\Override]
     public function getSubheading(): string|Htmlable|null
     {
         // The counter sits beside the arrows; the heading names the album.
