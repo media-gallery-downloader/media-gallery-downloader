@@ -365,10 +365,9 @@ docker compose exec app php artisan media:encoders
 Then enable your GPU:
 
 - **Intel / AMD (VAAPI):** use the `latest-vaapi` image tag (it bundles VAAPI
-  drivers for both Intel and AMD) and pass `/dev/dri` into the container via your
-  compose (the homelab stacks ship a `docker-compose.override.yml.example`). Then
-  run with `--accel=vaapi`. The render node (default `/dev/dri/renderD128`) is set
-  by `MGD_VAAPI_DEVICE`.
+  drivers for both Intel and AMD) and pass `/dev/dri` into the container in
+  your compose file. Then run with `--accel=vaapi`. The render node (default
+  `/dev/dri/renderD128`) is set by `MGD_VAAPI_DEVICE`.
 - **NVIDIA (NVENC):** works on the plain image — `ffmpeg`'s `*_nvenc` encoders
   load the host driver at runtime via the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
   Add the toolkit on the host + a GPU reservation in compose, then `--accel=nvenc`.
