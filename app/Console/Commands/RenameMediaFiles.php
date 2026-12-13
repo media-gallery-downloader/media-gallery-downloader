@@ -6,6 +6,7 @@ use App\Models\Media;
 use App\Support\MediaFilename;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -97,8 +98,9 @@ class RenameMediaFiles extends Command
     }
 
     /**
-     * Move the file (and thumbnail) then update the record. On a DB failure the
-     * files are moved back so disk and database stay consistent.
+     * Move the file (and thumbnail and caption files) then update the records.
+     * On a DB failure the files are moved back so disk and database stay
+     * consistent.
      */
     private function rename(Filesystem $disk, Media $media, string $newPath, ?string $newThumb): bool
     {
@@ -108,6 +110,15 @@ class RenameMediaFiles extends Command
         $disk->move($oldPath, $newPath);
         if ($newThumb) {
             $disk->move($oldThumb, $newThumb);
+        }
+
+        // Caption files are named after their video (see MediaFilename::captionName).
+        $captionMoves = [];
+        foreach ($media->captions as $caption) {
+            if ($disk->exists($caption->path)) {
+                $captionMoves[$caption->id] = [$caption->path, dirname($newPath).'/'.MediaFilename::captionName(basename($newPath), $caption->language)];
+                $disk->move(...$captionMoves[$caption->id]);
+            }
         }
 
         $update = [
@@ -120,11 +131,19 @@ class RenameMediaFiles extends Command
         }
 
         try {
-            $media->update($update);
+            DB::transaction(function () use ($media, $update, $captionMoves) {
+                $media->update($update);
+                foreach ($captionMoves as $id => [, $to]) {
+                    $media->captions()->whereKey($id)->update(['path' => $to]);
+                }
+            });
         } catch (\Throwable $e) {
             $disk->move($newPath, $oldPath);
             if ($newThumb) {
                 $disk->move($newThumb, $oldThumb);
+            }
+            foreach ($captionMoves as [$from, $to]) {
+                $disk->move($to, $from);
             }
             $this->error("Failed to update record #{$media->id}, reverted file move: {$e->getMessage()}");
 
