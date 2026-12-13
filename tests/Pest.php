@@ -241,3 +241,31 @@ function fakeGalleryDlProcesses(array $runs, ?ArrayObject $runConfigs = null): A
 
     return $commands;
 }
+
+/**
+ * Make $file, a one-second MP4 with a text caption track for each of
+ * $tracks: [language tag, name, caption text], named the way yt-dlp names
+ * them (MP4 keeps no stream title).
+ *
+ * @param  list<array{0: string, 1: string, 2: string}>  $tracks
+ */
+function videoWithCaptions(string $file, array $tracks): void
+{
+    $command = ['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=5'];
+    $options = [];
+
+    $srts = [];
+
+    foreach ($tracks as $i => [$language, $name, $text]) {
+        $srts[] = $srt = $file.".track{$i}.srt";
+        file_put_contents($srt, "1\n00:00:00,000 --> 00:00:00,900\n{$text}\n");
+        $command = [...$command, '-i', $srt];
+        $options = [...$options, '-map', (string) ($i + 1), "-metadata:s:s:{$i}", "language={$language}", "-metadata:s:s:{$i}", "handler_name={$name}"];
+    }
+
+    try {
+        (new Process([...$command, '-map', '0', ...$options, '-c:v', 'mpeg4', '-c:s', 'mov_text', $file]))->mustRun();
+    } finally {
+        array_map('unlink', $srts);
+    }
+}

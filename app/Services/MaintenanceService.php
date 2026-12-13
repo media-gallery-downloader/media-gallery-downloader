@@ -117,6 +117,15 @@ class MaintenanceService
         return $this->mediaMaintenanceService->regenerateThumbnails();
     }
 
+    /**
+     * Queue the extraction of embedded captions for each video without
+     * caption files.
+     */
+    public function queueCaptionExtraction(): int
+    {
+        return $this->mediaMaintenanceService->queueCaptionExtraction();
+    }
+
     public function retryFailedDownloads(): int
     {
         return $this->mediaMaintenanceService->retryFailedDownloads();

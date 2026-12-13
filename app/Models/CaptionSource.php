@@ -15,4 +15,10 @@ enum CaptionSource: string
 
     /** Transcribed by mgd. */
     case Transcribed = 'transcribed';
+
+    /**
+     * Copied out of the video file, where nothing says whether the uploader
+     * or the site wrote it.
+     */
+    case Embedded = 'embedded';
 }

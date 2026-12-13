@@ -296,6 +296,24 @@ backup records them, and a video that a restore downloads again brings its
 captions back. `media:reencode` keeps only a video's picture and sound, so a
 re-encoded video's captions are in its caption files only.
 
+### Captions Embedded in Older Videos
+
+Videos downloaded before mgd kept caption files may have their captions
+embedded only, where the browser player can't show them. **Caption
+extraction** in **Settings → Maintenance** copies them out to caption files,
+or from the command line:
+
+```bash
+docker compose exec app php artisan media:extract-captions
+```
+
+It queues a job for each video without caption files, so a large library
+works through the queue in the background, and it can run again safely. Each
+text caption track becomes a caption file named after its language tag
+(`eng` becomes `en`), one per language. Picture-based subtitles, such as
+those ripped from DVDs and Blu-rays, are skipped, as are videos that already
+have caption files.
+
 ## Failed Downloads & Retries
 
 Downloads that fail are recorded on the **Logs** page, and a red badge on its

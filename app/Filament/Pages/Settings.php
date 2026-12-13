@@ -371,6 +371,20 @@ class Settings extends Page implements HasForms
         }
     }
 
+    public function runCaptionExtraction(): void
+    {
+        try {
+            $queued = app(MaintenanceService::class)->queueCaptionExtraction();
+            Notification::make()
+                ->title('Caption extraction queued')
+                ->body("Queued {$queued} videos without caption files.")
+                ->success()
+                ->send();
+        } catch (\Exception $e) {
+            Notification::make()->title('Error')->body($e->getMessage())->danger()->send();
+        }
+    }
+
     // Bulk import methods
     public function saveImportSchedule(): void
     {
