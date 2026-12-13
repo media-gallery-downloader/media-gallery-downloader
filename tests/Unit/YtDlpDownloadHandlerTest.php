@@ -279,6 +279,35 @@ describe('YtDlpDownloadHandler commands', function () {
             ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n");
     });
 
+    it('asks for the caption tracks it chose from the video\'s metadata', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $commands = new ArrayObject;
+        $handler = new class($commands) extends YtDlpDownloadHandler
+        {
+            public function __construct(private ArrayObject $commands)
+            {
+                parent::__construct();
+            }
+
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                return ['title' => 'Clip', 'language' => 'de', 'subtitles' => [], 'automatic_captions' => ['de-orig' => [], 'en' => []]];
+            }
+
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                $this->commands[] = $command;
+
+                return new Process([PHP_BINARY, '-r', 'file_put_contents("Clip.mp4", "video");'], $workingDirectory);
+            }
+        };
+
+        $handler->fetch('https://example.com/watch?v=1', $this->runDir);
+
+        $command = $commands[0];
+        expect($command[array_search('--sub-langs', $command, true) + 1])->toBe('en,de-orig');
+    });
+
     it('resolves cookies and arguments from the site URL when given', function () {
         fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
         $handler = new class extends YtDlpDownloadHandler

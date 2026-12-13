@@ -14,6 +14,14 @@ class MaintenanceSettings extends Settings
     // yt-dlp Extra Arguments
     public string $ytdlp_extra_args;
 
+    // Captions (see YtDlpCaptions)
+    public bool $captions_enabled;
+
+    /** @var list<string> language codes, in order of preference */
+    public array $caption_languages;
+
+    public bool $captions_own_language;
+
     // Deno Update Schedule
     public array $deno_schedule_days;
 

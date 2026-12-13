@@ -250,24 +250,47 @@ runs here.
 
 ## Captions
 
-Videos downloaded with yt-dlp come with their English captions when the site
-has any: the uploader's own, or else the site's automatic ones (YouTube's
-speech-to-text, or its machine translation into English). Each caption is kept
-twice: embedded in the video file, for video players that read embedded
-captions, and as a WebVTT file beside the video, named after it:
+Videos downloaded with yt-dlp come with captions when the site has them. Each
+caption is kept twice: embedded in the video file, for video players that read
+embedded captions, and as a WebVTT file beside the video, named after it:
 
 ```text
 My Day at the Zoo-1749134400.mp4
 My Day at the Zoo-1749134400.en.vtt
+My Day at the Zoo-1749134400.de-orig.vtt
+```
+
+**Settings → Configuration** chooses which:
+
+- **Download captions** turns them on or off.
+- **Caption languages** is a list of language codes, such as `en`, `de` or
+  `pt-BR`, in order of preference. English is the default. For each language a
+  video gets the uploader's captions, or else the site's own: its
+  speech-to-text, or a machine translation of it. `en` also takes regional
+  captions such as `en-GB`, and TikTok's `eng-US`; `pt-BR` takes only
+  Brazilian Portuguese.
+- **Also keep captions in the video's own language** adds the language the
+  video is in, so a German video brings back German as well as English. On
+  YouTube that is the uploader's German captions, or else YouTube's own German
+  speech-to-text (`de-orig`).
+
+A caption the site refuses is logged and skipped, and the video is kept
+without it. YouTube often refuses machine translations with "HTTP Error 429".
+
+A site or a single download can ask for other captions with `--sub-langs` in
+its yt-dlp arguments, which replaces the languages above for those downloads.
+yt-dlp reads each code there as a pattern that must match a whole code, so
+`en` doesn't take `en-GB`, and `en.*` takes every code that starts with
+`en`:
+
+```text
+--sub-langs en.*,de
 ```
 
 The caption files go with their video. Deleting the video deletes them, a
 backup records them, and a video that a restore downloads again brings its
 captions back. `media:reencode` keeps only a video's picture and sound, so a
 re-encoded video's captions are in its caption files only.
-
-A caption the site refuses is logged and skipped, and the video is kept
-without it. YouTube often refuses machine translations with "HTTP Error 429".
 
 ## Failed Downloads & Retries
 

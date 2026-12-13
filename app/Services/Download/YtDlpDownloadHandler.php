@@ -86,7 +86,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             $metadata = $this->fetchMetadata($url, $tempDir, $cookies);
             $videoTitle = $metadata['fulltitle'] ?? $metadata['title'];
 
-            $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies);
+            $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies, $metadata);
 
             return ['file' => $downloadedFile, 'title' => (string) $videoTitle, 'captions' => YtDlpCaptions::found($downloadedFile)];
         } finally {
@@ -171,9 +171,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         string $downloadId,
         ?callable $progressCallback,
         ?SiteCookieCopy $cookies = null,
+        array $metadata = [],
     ): string {
         $outputTemplate = $tempDir.'/%(title)s.%(ext)s';
-        $command = $this->buildDownloadCommand($url, $outputTemplate, $cookies);
+        $command = $this->buildDownloadCommand($url, $outputTemplate, $cookies, $metadata);
 
         // Run in the temp directory so nothing lands in the app's working directory.
         $process = $this->process($command, $tempDir);
@@ -209,9 +210,12 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
     }
 
     /**
-     * Build the yt-dlp download command
+     * Build the yt-dlp download command. $metadata is yt-dlp's metadata for
+     * the video, which the captions to ask for are chosen from.
+     *
+     * @param  array<string, mixed>  $metadata
      */
-    protected function buildDownloadCommand(string $url, string $outputTemplate, ?SiteCookieCopy $cookies = null): array
+    protected function buildDownloadCommand(string $url, string $outputTemplate, ?SiteCookieCopy $cookies = null, array $metadata = []): array
     {
         $preferredFormat = config(
             'mgd.video_quality.format_selector',
@@ -234,7 +238,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // Add cookie arguments
         $command = array_merge($command, self::cookieArguments($cookies));
 
-        $command = array_merge($command, YtDlpCaptions::arguments(dirname($outputTemplate)));
+        $command = array_merge($command, YtDlpCaptions::arguments(dirname($outputTemplate), $metadata));
 
         // Extra arguments go last, right before "--" (which stops the URL
         // from ever being read as an option) and the URL: they can override

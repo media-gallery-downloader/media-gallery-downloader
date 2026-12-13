@@ -459,6 +459,51 @@ describe('Settings Page - Error Handling', function () {
     });
 });
 
+describe('Settings Page - captions', function () {
+    beforeEach(function () {
+        Storage::fake('public');
+    });
+
+    it('shows the caption settings: on, in English, and in each video\'s own language', function () {
+        Livewire::test(Settings::class)
+            ->assertSet('data.captions_enabled', true)
+            ->assertSet('data.caption_languages', ['en'])
+            ->assertSet('data.captions_own_language', true)
+            ->assertSee('Caption languages');
+    });
+
+    it('saves the caption languages in their order, and both options', function () {
+        Livewire::test(Settings::class)
+            ->set('data.caption_languages', ['de', ' en ', 'pt-BR'])
+            ->set('data.captions_own_language', false)
+            ->set('data.captions_enabled', false)
+            ->call('saveConfiguration')
+            ->assertHasNoErrors();
+
+        $settings = app(MaintenanceSettings::class);
+        expect($settings->caption_languages)->toBe(['de', 'en', 'pt-BR'])
+            ->and($settings->captions_own_language)->toBeFalse()
+            ->and($settings->captions_enabled)->toBeFalse();
+    });
+
+    it('refuses a language that is not a language code', function () {
+        $component = Livewire::test(Settings::class)
+            ->set('data.caption_languages', ['en', 'en.*'])
+            ->call('saveConfiguration')
+            ->assertHasErrors(['data.caption_languages']);
+
+        expect($component->errors()->first('data.caption_languages'))->toContain('"en.*" is not a language code')
+            ->and(app(MaintenanceSettings::class)->caption_languages)->toBe(['en']);
+    });
+
+    it('needs a language while captions are on', function () {
+        Livewire::test(Settings::class)
+            ->set('data.caption_languages', [])
+            ->call('saveConfiguration')
+            ->assertHasErrors(['data.caption_languages']);
+    });
+});
+
 describe('Settings Page - yt-dlp extra arguments', function () {
     beforeEach(function () {
         Storage::fake('public');

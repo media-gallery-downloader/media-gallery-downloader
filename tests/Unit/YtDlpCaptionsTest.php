@@ -3,8 +3,44 @@
 use App\Models\CaptionSource;
 use App\Services\Download\DownloadedCaption;
 use App\Services\Download\YtDlpCaptions;
+use App\Settings\MaintenanceSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+
+uses(RefreshDatabase::class);
+
+/**
+ * @param  list<string>  $languages
+ */
+function captionSettings(bool $enabled = true, array $languages = ['en'], bool $ownLanguage = true): void
+{
+    $settings = app(MaintenanceSettings::class);
+    $settings->captions_enabled = $enabled;
+    $settings->caption_languages = $languages;
+    $settings->captions_own_language = $ownLanguage;
+    $settings->save();
+}
+
+/**
+ * yt-dlp's metadata for a video, trimmed to what YtDlpCaptions reads: the
+ * video's language, the uploader's tracks and the site's own, by code.
+ *
+ * @param  list<string>  $uploader
+ * @param  list<string>  $automatic
+ */
+function captionTracks(?string $language, array $uploader, array $automatic = []): array
+{
+    $tracks = fn (array $codes) => array_fill_keys($codes, [['ext' => 'vtt']]);
+
+    return ['language' => $language, 'subtitles' => $tracks($uploader), 'automatic_captions' => $tracks($automatic)];
+}
+
+/** YouTube's automatic tracks for a video in $language: its speech-to-text, and translations of it. */
+function youtubeAutomatic(string $language): array
+{
+    return [$language.'-orig', 'en', 'de', 'fr', 'pt-BR', 'zh-Hans'];
+}
 
 describe('YtDlpCaptions arguments', function () {
     it('asks for the uploader\'s captions, then the site\'s automatic ones, as WebVTT files, and lets a missing caption fail only itself', function () {
@@ -29,13 +65,81 @@ describe('YtDlpCaptions arguments', function () {
     });
 
     it('asks for no captions when captions are turned off', function () {
-        config(['mgd.video_quality.embed_subs' => false, 'mgd.video_quality.auto_subs' => false]);
+        captionSettings(enabled: false);
 
-        expect(YtDlpCaptions::arguments('/tmp/run'))->toBe([]);
+        expect(YtDlpCaptions::arguments('/tmp/run', captionTracks('en', ['en'])))->toBe([]);
+    });
+
+    it('asks for the tracks it chose from the metadata', function () {
+        captionSettings(languages: ['en', 'fr']);
+
+        expect(YtDlpCaptions::arguments('/tmp/run', captionTracks('de-DE', ['de-DE-G-ASfWnHZMk'], youtubeAutomatic('de'))))
+            ->toContain('--sub-langs', 'en,fr,de-DE-G-ASfWnHZMk');
+    });
+
+    it('asks for the setting\'s languages as they are when the metadata lists no tracks', function () {
+        captionSettings(languages: ['en', 'fr']);
+
+        expect(YtDlpCaptions::arguments('/tmp/run', captionTracks(null, [])))->toContain('--sub-langs', 'en,fr');
     });
 
     it('writes the caption metadata to a path yt-dlp reads literally', function () {
         expect(YtDlpCaptions::arguments('/tmp/100%'))->toContain('/tmp/100%%/mgd-captions.json');
+    });
+});
+
+describe('YtDlpCaptions::languages', function () {
+    it('asks for English by default, and nothing more for an English video', function () {
+        expect(YtDlpCaptions::languages(captionTracks('en', ['en', 'de', 'pt-BR'], youtubeAutomatic('en'))))->toBe(['en']);
+    });
+
+    it('adds the video\'s own language: the uploader\'s track in it', function () {
+        expect(YtDlpCaptions::languages(captionTracks('de-DE', ['de-DE-G-ASfWnHZMk'], youtubeAutomatic('de'))))
+            ->toBe(['en', 'de-DE-G-ASfWnHZMk']);
+    });
+
+    it('adds the video\'s own language: or else YouTube\'s speech-to-text in it, which is no translation', function () {
+        expect(YtDlpCaptions::languages(captionTracks('de', [], youtubeAutomatic('de'))))->toBe(['en', 'de-orig']);
+    });
+
+    it('takes the site\'s speech-to-text for a language it is the video\'s own', function () {
+        captionSettings(languages: ['de', 'en']);
+
+        expect(YtDlpCaptions::languages(captionTracks('de', [], youtubeAutomatic('de'))))->toBe(['de-orig', 'en']);
+    });
+
+    it('leaves the video\'s own language out when that is turned off', function () {
+        captionSettings(ownLanguage: false);
+
+        expect(YtDlpCaptions::languages(captionTracks('de', [], youtubeAutomatic('de'))))->toBe(['en']);
+    });
+
+    it('keeps the order of the setting, and the uploader\'s tracks before the site\'s', function () {
+        captionSettings(languages: ['fr', 'en']);
+
+        expect(YtDlpCaptions::languages(captionTracks('en', ['en', 'fr'], youtubeAutomatic('en'))))->toBe(['fr', 'en']);
+    });
+
+    it('takes a regional track for a language, whatever code the site gives it', function () {
+        expect(YtDlpCaptions::languages(captionTracks(null, ['en-GB'])))->toBe(['en-GB'])
+            ->and(YtDlpCaptions::languages(captionTracks(null, ['eng-US'])))->toBe(['eng-US']);
+    });
+
+    it('takes only the region asked for', function () {
+        captionSettings(languages: ['pt-BR'], ownLanguage: false);
+
+        expect(YtDlpCaptions::languages(captionTracks('en', ['pt-PT', 'pt-BR'])))->toBe(['pt-BR'])
+            ->and(YtDlpCaptions::languages(captionTracks('en', ['pt-PT'])))->toBe([]);
+    });
+
+    it('takes none of the site\'s own tracks when those are turned off', function () {
+        config(['mgd.video_quality.auto_subs' => false]);
+
+        expect(YtDlpCaptions::languages(captionTracks('de', [], youtubeAutomatic('de'))))->toBe([]);
+    });
+
+    it('leaves out codes yt-dlp would read as a pattern', function () {
+        expect(YtDlpCaptions::languages(captionTracks(null, ['en.*', 'en'])))->toBe(['en']);
     });
 });
 
