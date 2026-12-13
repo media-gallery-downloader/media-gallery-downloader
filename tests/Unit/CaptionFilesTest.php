@@ -6,6 +6,7 @@ use App\Services\Download\CaptionFiles;
 use App\Services\Download\DownloadedCaption;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
@@ -37,6 +38,21 @@ describe('CaptionFiles::store', function () {
                 ['language' => 'en', 'label' => 'English', 'source' => 'uploader', 'path' => 'media/Clip-1700000000.en.vtt'],
                 ['language' => 'de-orig', 'label' => null, 'source' => 'automatic', 'path' => 'media/Clip-1700000000.de-orig.vtt'],
             ]);
+    });
+
+    it('logs a caption it cannot keep and keeps the others, so the video is never lost over one', function () {
+        Log::spy();
+        $media = Media::factory()->create(['path' => 'media/Clip-1700000000.mp4']);
+        File::put("{$this->dir}/Clip.de.vtt", "WEBVTT\n\nde");
+
+        CaptionFiles::store($media, [
+            new DownloadedCaption("{$this->dir}/gone.en.vtt", 'en', 'English', CaptionSource::Uploader),
+            new DownloadedCaption("{$this->dir}/Clip.de.vtt", 'de', null, CaptionSource::Automatic),
+        ]);
+
+        expect($media->captions()->pluck('language')->all())->toBe(['de'])
+            ->and(Storage::disk('public')->exists('media/Clip-1700000000.en.vtt'))->toBeFalse();
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context) => str_contains($message, 'caption could not be kept') && $context['language'] === 'en' && $context['mediaId'] === $media->id);
     });
 
     it('keeps nothing for a download without captions', function () {
