@@ -2,12 +2,14 @@
 
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\InvalidYtDlpArgumentsException;
+use App\Services\Download\YtDlpCaptions;
 use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
 use App\Support\Deadline;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
@@ -157,6 +159,64 @@ describe('YtDlpDownloadHandler commands', function () {
 
         expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
             ->toThrow(fn (Exception $e) => expect($e->getMessage())->toContain('Unable to connect to proxy')->not->toContain('hunter22'));
+    });
+
+    it('gives the download command the caption arguments, before the extra arguments so a site can override them', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+
+        $command = callYtDlpHandler('buildDownloadCommand', 'https://example.com/watch?v=1', '/tmp/x/%(title)s.%(ext)s', $this->copy);
+        $at = array_search('--ignore-errors', $command, true);
+
+        expect($at)->toBeInt()
+            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments())))->toBe(YtDlpCaptions::arguments())
+            ->and($at)->toBeLessThan(array_search('--impersonate', $command, true));
+    });
+
+    it('keeps the video when yt-dlp could not download a caption, and logs the caption', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        Log::spy();
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                return ['title' => 'Clip'];
+            }
+
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                return new Process([PHP_BINARY, '-r', 'file_put_contents("Clip.mp4", "video"); fwrite(STDERR, "WARNING: Unable to download video subtitles for \'en\': HTTP Error 429: Too Many Requests\n");'], $workingDirectory);
+            }
+        };
+
+        expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip']);
+        Log::shouldHaveReceived('warning')->once()->withArgs(
+            fn (string $message, array $context) => $context === [
+                'url' => 'https://example.com/watch?v=1',
+                'error' => "Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests",
+            ]
+        );
+    });
+
+    it('keeps yt-dlp\'s warnings out of the message of a failed download', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                return ['title' => 'Clip'];
+            }
+
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                return new Process([PHP_BINARY, '-r', 'fwrite(STDERR, "WARNING: [youtube] Falling back to generic n function search\nERROR: [youtube] abc: Video unavailable\n"); exit(1);'], $workingDirectory);
+            }
+        };
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())
+                ->toContain('yt-dlp error: ERROR: [youtube] abc: Video unavailable')
+                ->not->toContain('WARNING'));
     });
 
     it('resolves cookies and arguments from the site URL when given', function () {

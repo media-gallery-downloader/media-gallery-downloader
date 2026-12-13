@@ -28,4 +28,19 @@ final class YtDlpOutput
 
         return implode("\n", $lines);
     }
+
+    /**
+     * $output without yt-dlp's warning lines. A failed download's message
+     * keeps to its errors: the download runs print warnings so that
+     * YtDlpCaptions can log the captions that failed.
+     */
+    public static function withoutWarnings(string $output): string
+    {
+        $lines = array_filter(
+            preg_split('/\r\n|\r|\n/', $output) ?: [],
+            fn (string $line) => ! str_starts_with($line, 'WARNING:'),
+        );
+
+        return implode("\n", $lines);
+    }
 }
