@@ -35,17 +35,25 @@ To restore your media database from a backup:
 
 **What happens during restore:**
 
-- **Existing records** with matching name + size are skipped (no duplicates created)
+- **Existing records** with the same name and size, or the same source URL, are
+  skipped (no duplicates created), so restoring a backup twice adds nothing
+  the second time
 - **Records without source URLs** are skipped (they cannot be re-downloaded)
 - **Records with source URLs** but missing local files are queued for automatic re-download
 - **Records with existing files** have their thumbnails regenerated
+- **Albums** come back with their items in order and their tags; when the
+  album is already here (the same post), the restored items join it
 - The restore process is additive - it won't delete any existing data
 - **Notifications** show a summary of imported, queued, skipped duplicates, and skipped no-source records
 
 **Supported backup formats:**
 
 - SQLite database files (backups created by this application)
-- SQL dump files with INSERT statements
+- SQL dumps made by `mysqldump`, or standard SQL dumps such as the output of
+  `sqlite3`'s `.dump`. Rows are read by column name, so a dump needs its
+  `CREATE TABLE` statements, or `INSERT` statements that name their columns.
+  A dump the restore can't read fails with a message saying why, before
+  anything is added.
 
 ## Migration to a New Server
 

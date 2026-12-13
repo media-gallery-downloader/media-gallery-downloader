@@ -116,6 +116,15 @@ function makeSite(string $name, array $domains, array $attributes = []): Site
 }
 
 /**
+ * A text SQL dump from tests/Fixtures/backups: real mysqldump and sqlite3
+ * .dump output of the same rows (see SqlDumpTest).
+ */
+function backupFixture(string $name): string
+{
+    return (string) file_get_contents(base_path("tests/Fixtures/backups/{$name}"));
+}
+
+/**
  * A gallery-dl JSON dump from tests/Fixtures/gallery-dl.
  */
 function galleryDlFixture(string $name): string

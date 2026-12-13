@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 /**
  * Handles database backup and restore operations
@@ -89,7 +90,7 @@ class BackupService extends BaseMaintenanceService
             // Opening a missing SQLite file creates it, and an empty database
             // must not pass for a backup.
             if (! File::exists($database)) {
-                throw new \RuntimeException("{$database} does not exist");
+                throw new RuntimeException("{$database} does not exist");
             }
 
             $connection = new \PDO('sqlite:'.$database);
@@ -196,10 +197,13 @@ class BackupService extends BaseMaintenanceService
     }
 
     /**
-     * Restore media records from a SQL backup file
+     * Restore media records and albums from a backup file: a SQLite database
+     * (mgd's backups, whatever their extension) or a text SQL dump.
      *
-     * @param  string  $sqlContent  The SQL content from backup file
-     * @return array ['imported' => int, 'skipped' => int, 'queued' => int]
+     * @param  string  $sqlContent  The backup file's contents
+     * @return array{imported: int, skipped: int, queued: int, no_source: list<string>, duplicates: list<string>}
+     *
+     * @throws RuntimeException when the file is not a backup mgd can read
      */
     public function restoreFromBackup(string $sqlContent): array
     {
@@ -208,7 +212,7 @@ class BackupService extends BaseMaintenanceService
             return $this->restoreFromSqliteBackup($sqlContent);
         }
 
-        // Otherwise, try to parse as SQL INSERT statements
+        // Otherwise, read it as a SQL dump
         return $this->restoreFromSqlDump($sqlContent);
     }
 
@@ -217,12 +221,6 @@ class BackupService extends BaseMaintenanceService
      */
     protected function restoreFromSqliteBackup(string $dbContent): array
     {
-        $imported = 0;
-        $skipped = 0;
-        $queued = 0;
-        $duplicateRecords = [];
-        $noSourceRecords = [];
-
         // Create a temporary file for the backup database
         $tempDbPath = storage_path('app/temp/restore_'.uniqid().'.db');
         if (! File::exists(dirname($tempDbPath))) {
@@ -236,42 +234,88 @@ class BackupService extends BaseMaintenanceService
             $backupDb = new \PDO('sqlite:'.$tempDbPath);
             $backupDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 
-            // Albums first, so their items can be linked as they come in.
-            // A backup from before albums has no albums table and no
-            // album_id column, and restores as it always did.
-            $albumIds = $this->restoreAlbums($backupDb);
-
-            // Get all media records from backup
-            $stmt = $backupDb->query('SELECT * FROM media');
-            $backupRecords = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-
-            foreach ($backupRecords as $record) {
-                $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
-                $result = $this->processBackupRecord($record, $albumId);
-                $imported += $result['imported'];
-                $skipped += $result['skipped'];
-                $queued += $result['queued'];
-                if ($result['no_source']) {
-                    $noSourceRecords[] = $result['no_source'];
-                }
-                if ($result['duplicate']) {
-                    $duplicateRecords[] = $result['duplicate'];
-                }
-            }
-
-            Log::info('Restored from SQLite backup', [
-                'imported' => $imported,
-                'skipped' => $skipped,
-                'queued' => $queued,
-                'no_source' => count($noSourceRecords),
-                'duplicates' => count($duplicateRecords),
-            ]);
+            return $this->restoreFromDatabase($backupDb, 'Restored from SQLite backup');
         } finally {
             // Clean up temp file
             if (File::exists($tempDbPath)) {
                 File::delete($tempDbPath);
             }
         }
+    }
+
+    /**
+     * Restore from a text SQL dump: mysqldump's, or a standard one such as
+     * sqlite3's .dump. The tables a restore reads are loaded into a database
+     * in memory, by column name, and restored from there the way a SQLite
+     * backup is.
+     */
+    protected function restoreFromSqlDump(string $sqlContent): array
+    {
+        $tables = SqlDump::read($sqlContent, ['media', 'albums', 'tags', 'taggables']);
+
+        if (! isset($tables['media'])) {
+            throw new RuntimeException('This file is neither an mgd SQLite backup nor a SQL dump with a media table.');
+        }
+
+        $backupDb = new \PDO('sqlite::memory:');
+        $backupDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+        $quote = fn (string $name) => '"'.str_replace('"', '""', $name).'"';
+
+        foreach ($tables as $table => ['columns' => $columns, 'rows' => $rows]) {
+            $backupDb->exec(sprintf('CREATE TABLE %s (%s)', $quote($table), implode(', ', array_map($quote, $columns))));
+
+            foreach ($rows as $row) {
+                $backupDb->prepare(sprintf(
+                    'INSERT INTO %s (%s) VALUES (%s)',
+                    $quote($table),
+                    implode(', ', array_map($quote, array_keys($row))),
+                    implode(', ', array_fill(0, count($row), '?')),
+                ))->execute(array_values($row));
+            }
+        }
+
+        return $this->restoreFromDatabase($backupDb, 'Restored from SQL dump');
+    }
+
+    /**
+     * Restore the albums and media of a backup opened as a database.
+     *
+     * @return array{imported: int, skipped: int, queued: int, no_source: list<string>, duplicates: list<string>}
+     */
+    private function restoreFromDatabase(\PDO $backupDb, string $logMessage): array
+    {
+        $imported = 0;
+        $skipped = 0;
+        $queued = 0;
+        $duplicateRecords = [];
+        $noSourceRecords = [];
+
+        // Albums first, so their items can be linked as they come in.
+        // A backup from before albums has no albums table and no
+        // album_id column, and restores as it always did.
+        $albumIds = $this->restoreAlbums($backupDb);
+
+        foreach ($backupDb->query('SELECT * FROM media')->fetchAll(\PDO::FETCH_ASSOC) as $record) {
+            $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
+            $result = $this->processBackupRecord($record, $albumId);
+            $imported += $result['imported'];
+            $skipped += $result['skipped'];
+            $queued += $result['queued'];
+            if ($result['no_source']) {
+                $noSourceRecords[] = $result['no_source'];
+            }
+            if ($result['duplicate']) {
+                $duplicateRecords[] = $result['duplicate'];
+            }
+        }
+
+        Log::info($logMessage, [
+            'imported' => $imported,
+            'skipped' => $skipped,
+            'queued' => $queued,
+            'no_source' => count($noSourceRecords),
+            'duplicates' => count($duplicateRecords),
+        ]);
 
         return [
             'imported' => $imported,
@@ -425,130 +469,6 @@ class BackupService extends BaseMaintenanceService
             // queue it for re-download.
             ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
             $result['queued'] = 1;
-        }
-
-        return $result;
-    }
-
-    /**
-     * Restore from SQL dump (INSERT statements)
-     */
-    protected function restoreFromSqlDump(string $sqlContent): array
-    {
-        $imported = 0;
-        $skipped = 0;
-        $queued = 0;
-        $noSourceRecords = [];
-        $duplicateRecords = [];
-
-        // Parse INSERT statements for the media table
-        preg_match_all(
-            '/INSERT\s+INTO\s+["\']?media["\']?\s*(?:\([^)]+\))?\s*VALUES\s*\(([^;]+)\);/i',
-            $sqlContent,
-            $matches
-        );
-
-        if (empty($matches[1])) {
-            Log::warning('No media INSERT statements found in SQL dump');
-
-            return ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => []];
-        }
-
-        foreach ($matches[1] as $valuesStr) {
-            $values = str_getcsv($valuesStr, ',', "'");
-
-            if (count($values) < 5) {
-                continue;
-            }
-
-            $record = [
-                'name' => trim($values[1] ?? '', "'\""),
-                'mime_type' => trim($values[2] ?? '', "'\""),
-                'size' => (int) ($values[3] ?? 0),
-                'file_name' => trim($values[4] ?? '', "'\"") ?: null,
-                'path' => trim($values[5] ?? '', "'\"") ?: null,
-                'source' => trim($values[7] ?? '', "'\"") ?: null,
-            ];
-
-            $result = $this->processBackupRecordFromDump($record);
-            $imported += $result['imported'];
-            $skipped += $result['skipped'];
-            $queued += $result['queued'];
-            if ($result['no_source']) {
-                $noSourceRecords[] = $result['no_source'];
-            }
-            if ($result['duplicate']) {
-                $duplicateRecords[] = $result['duplicate'];
-            }
-        }
-
-        Log::info('Restored from SQL dump', [
-            'imported' => $imported,
-            'skipped' => $skipped,
-            'queued' => $queued,
-            'no_source' => count($noSourceRecords),
-            'duplicates' => count($duplicateRecords),
-        ]);
-
-        return [
-            'imported' => $imported,
-            'skipped' => $skipped,
-            'queued' => $queued,
-            'no_source' => $noSourceRecords,
-            'duplicates' => $duplicateRecords,
-        ];
-    }
-
-    /**
-     * Process a single backup record from SQL dump
-     */
-    protected function processBackupRecordFromDump(array $record): array
-    {
-        $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
-
-        // Skip records without source URL
-        if (empty($record['source'])) {
-            $result['no_source'] = $record['name'] ?: 'Unknown';
-
-            return $result;
-        }
-
-        // Check for duplicates
-        $existing = Media::where('name', $record['name'])
-            ->where('size', $record['size'])
-            ->first();
-
-        if ($existing) {
-            $result['duplicate'] = $record['name'] ?: 'Unknown';
-            $result['skipped'] = 1;
-
-            return $result;
-        }
-
-        $media = Media::create([
-            'name' => $record['name'],
-            'mime_type' => $record['mime_type'],
-            'size' => $record['size'],
-            'file_name' => $record['file_name'],
-            'path' => $record['path'],
-            'url' => $record['path'] ? Storage::url($record['path']) : null,
-            'source' => $record['source'],
-        ]);
-
-        $result['imported'] = 1;
-
-        // Check if file exists, queue download if not
-        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
-
-        if (! $fileExists) {
-            // $record['source'] is guaranteed non-empty here (checked above).
-            ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
-            $result['queued'] = 1;
-        } elseif ($fileExists && $media->needsThumbnail()) {
-            $thumbnailPath = $this->thumbnailService->generateThumbnail($record['path'], $record['mime_type']);
-            if ($thumbnailPath) {
-                $media->update(['thumbnail_path' => $thumbnailPath]);
-            }
         }
 
         return $result;
