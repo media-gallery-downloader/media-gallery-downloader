@@ -2,6 +2,7 @@
 
 use App\Services\ThumbnailService;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\ExecutableFinder;
 
 describe('ThumbnailService', function () {
     beforeEach(function () {
@@ -9,6 +10,10 @@ describe('ThumbnailService', function () {
     });
 
     describe('generateThumbnail', function () {
+        // An image thumbnail comes from ImageMagick, or from ffmpeg without it.
+        $noImageTool = fn () => (new ExecutableFinder)->find('convert') === null
+            && (new ExecutableFinder)->find('ffmpeg') === null;
+
         it('returns null for non-media types', function () {
             $service = new ThumbnailService;
             $result = $service->generateThumbnail('test.txt', 'text/plain');
@@ -73,7 +78,7 @@ describe('ThumbnailService', function () {
 
             expect($result)->toBe('thumbnails/wide photo-1_thumb.jpg')
                 ->and(array_slice(getimagesize(Storage::disk('public')->path($result)), 0, 2))->toBe([400, 400]);
-        });
+        })->skip($noImageTool, 'neither ImageMagick nor ffmpeg installed');
 
         it('does not render PostScript named like a jpeg', function () {
             Storage::disk('public')->put('media/page-1.jpg', "%!PS\nnewpath 0 0 moveto 10 10 lineto stroke showpage\n");
@@ -98,7 +103,7 @@ describe('ThumbnailService', function () {
 
             expect((new ThumbnailService)->generateThumbnail('media/really png-1.jpg', 'image/jpeg'))
                 ->toBe('thumbnails/really png-1_thumb.jpg');
-        });
+        })->skip($noImageTool, 'neither ImageMagick nor ffmpeg installed');
     });
 
     describe('deleteThumbnail', function () {
