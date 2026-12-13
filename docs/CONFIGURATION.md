@@ -248,6 +248,27 @@ and **Settings → Maintenance** can update it on a schedule. An update replaces
 the installed copy only when its checksum matches the one PyPI publishes and it
 runs here.
 
+## Captions
+
+Videos downloaded with yt-dlp come with their English captions when the site
+has any: the uploader's own, or else the site's automatic ones (YouTube's
+speech-to-text, or its machine translation into English). Each caption is kept
+twice: embedded in the video file, for video players that read embedded
+captions, and as a WebVTT file beside the video, named after it:
+
+```text
+My Day at the Zoo-1749134400.mp4
+My Day at the Zoo-1749134400.en.vtt
+```
+
+The caption files go with their video. Deleting the video deletes them, a
+backup records them, and a video that a restore downloads again brings its
+captions back. `media:reencode` keeps only a video's picture and sound, so a
+re-encoded video's captions are in its caption files only.
+
+A caption the site refuses is logged and skipped, and the video is kept
+without it. YouTube often refuses machine translations with "HTTP Error 429".
+
 ## Failed Downloads & Retries
 
 Downloads that fail are recorded on the **Logs** page, and a red badge on its

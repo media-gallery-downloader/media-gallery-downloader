@@ -2,6 +2,7 @@
 
 use App\Jobs\ProcessDownloadJob;
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\CaptionSource;
 use App\Models\Media;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpCaptions;
@@ -11,6 +12,7 @@ use App\Services\GalleryDl\GalleryDlRunOptions;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
 use App\Support\Deadline;
+use App\Support\MediaFilename;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -92,7 +94,7 @@ describe('ProcessRestoreDownloadJob yt-dlp command', function () {
         $at = array_search('--ignore-errors', $command, true);
 
         expect($at)->toBeInt()
-            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments())))->toBe(YtDlpCaptions::arguments());
+            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments('/tmp/restore'))))->toBe(YtDlpCaptions::arguments('/tmp/restore'));
     });
 
     it('keeps the video when yt-dlp could not download a caption, and logs the caption', function () {
@@ -130,6 +132,27 @@ describe('ProcessRestoreDownloadJob yt-dlp command', function () {
         expect($media->fresh()->path)->not->toBe('media/missing.mp4')
             ->and(Storage::disk('public')->exists($media->fresh()->path))->toBeTrue()
             ->and($restoreFolders())->toBe($before);
+    });
+
+    it('brings the video\'s captions back with it', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers']]);
+        Storage::fake('public');
+        $media = Media::factory()->create([
+            'name' => 'Clip',
+            'mime_type' => 'video/mp4',
+            'source' => 'https://example.com/watch?v=1',
+            'path' => 'media/missing.mp4',
+        ]);
+
+        restoreJobRunning(ytDlpRunWritingCaptions(), $media->id)->handle();
+
+        $media->refresh();
+        $caption = $media->captions()->sole();
+        expect($caption->language)->toBe('en')
+            ->and($caption->label)->toBe('English')
+            ->and($caption->source)->toBe(CaptionSource::Uploader)
+            ->and($caption->path)->toBe(dirname($media->path).'/'.MediaFilename::captionName($media->file_name, 'en'))
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n");
     });
 
     it('leaves no temp folder behind when the video download fails', function () {

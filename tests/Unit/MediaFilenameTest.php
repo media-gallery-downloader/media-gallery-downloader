@@ -86,6 +86,37 @@ describe('MediaFilename::thumbnailName', function () {
     });
 });
 
+describe('MediaFilename::captionName', function () {
+    it('names a caption after its video: <base>.<language>.vtt', function () {
+        expect(MediaFilename::captionName('My Day at the Zoo-1749134400.mp4', 'de-orig'))
+            ->toBe('My Day at the Zoo-1749134400.de-orig.vtt');
+    });
+
+    it('shortens a long video name so the caption name still fits in 255 bytes', function () {
+        $video = MediaFilename::build(str_repeat('é', 200), 1749134400, 'mp4');
+
+        $name = MediaFilename::captionName($video, 'de-orig');
+
+        expect(strlen($name))->toBeLessThanOrEqual(MediaFilename::MAX_BYTES)
+            ->and($name)->toEndWith('-1749134400.de-orig.vtt')
+            ->and(mb_check_encoding($name, 'UTF-8'))->toBeTrue();
+    });
+
+    it('keeps the captions of two videos with the same long title apart', function () {
+        // The second video of that title in the same second, as generate()
+        // names it: 253 bytes.
+        $video = str_repeat('é', 118).'-1749134400-2.mp4';
+
+        expect(MediaFilename::captionName($video, 'de-orig'))
+            ->toEndWith('-1749134400-2.de-orig.vtt');
+    });
+
+    it('keeps the name one path segment whatever the language says', function () {
+        expect(MediaFilename::captionName('Clip-1749134400.mp4', '../e n'))
+            ->toBe('Clip-1749134400.en.vtt');
+    });
+});
+
 describe('MediaFilename::urlFor', function () {
     it('url-encodes the filename component but preserves path separators', function () {
         Storage::fake('public');

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Helpers\MimeTypeHelper;
 use App\Models\Media;
+use App\Services\Download\CaptionFiles;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\GallerySiteSettings;
 use App\Services\Download\YtDlpArguments;
@@ -92,6 +93,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
         // The download's temp directory, removed with whatever else the
         // download left in it (yt-dlp keeps the caption files it embedded).
         $tempDirectory = null;
+        $captions = [];
 
         try {
             // Images come back through gallery-dl, which saved them; videos
@@ -102,6 +104,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             } else {
                 $tempDirectory = storage_path('app/temp/restore_'.uniqid());
                 $downloadedPath = $this->downloadWithYtdlp($media->source, $tempDirectory);
+                $captions = YtDlpCaptions::found($downloadedPath);
             }
 
             if (! $downloadedPath) {
@@ -132,6 +135,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
                 'url' => MediaFilename::urlFor($path),
                 'size' => Storage::disk('public')->size($path),
             ]);
+            CaptionFiles::store($media, $captions);
 
             // Generate thumbnail if needed
             if ($media->needsThumbnail()) {
@@ -279,7 +283,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             '-o',
             $outputTemplate,
             ...($cookies !== null ? ['--cookies', $cookies->path] : []),
-            ...YtDlpCaptions::arguments(),
+            ...YtDlpCaptions::arguments(dirname($outputTemplate)),
         ];
 
         // Extra arguments go last, right before "--" (which stops the URL -

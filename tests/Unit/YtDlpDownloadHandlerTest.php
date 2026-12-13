@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\CaptionSource;
+use App\Services\Download\DownloadedCaption;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpCaptions;
@@ -7,9 +9,12 @@ use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
 use App\Support\Deadline;
+use App\Support\MediaFilename;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
@@ -195,7 +200,7 @@ describe('YtDlpDownloadHandler commands', function () {
         $at = array_search('--ignore-errors', $command, true);
 
         expect($at)->toBeInt()
-            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments())))->toBe(YtDlpCaptions::arguments())
+            ->and(array_slice($command, (int) $at, count(YtDlpCaptions::arguments('/tmp/x'))))->toBe(YtDlpCaptions::arguments('/tmp/x'))
             ->and($at)->toBeLessThan(array_search('--impersonate', $command, true));
     });
 
@@ -216,7 +221,7 @@ describe('YtDlpDownloadHandler commands', function () {
         };
 
         expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
-            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip']);
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip', 'captions' => []]);
         Log::shouldHaveReceived('warning')->once()->withArgs(
             fn (string $message, array $context) => $context === [
                 'url' => 'https://example.com/watch?v=1',
@@ -274,7 +279,31 @@ describe('YtDlpDownloadHandler commands', function () {
         $handler = ytDlpHandlerRunning('file_put_contents("Clip.mp4", "video"); fwrite(STDERR, '.$warning.');', title: 'Clip');
 
         expect($handler->fetch('https://example.com/watch?v=1', $this->runDir))
-            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip']);
+            ->toBe(['file' => $this->runDir.'/Clip.mp4', 'title' => 'Clip', 'captions' => []]);
+    });
+
+    it('returns the captions yt-dlp wrote with the video', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+
+        $fetched = ytDlpHandlerRunning(ytDlpRunWritingCaptions(), title: 'Clip')->fetch('https://example.com/watch?v=1', $this->runDir);
+
+        expect($fetched['captions'])->toEqual([
+            new DownloadedCaption($this->runDir.'/Clip.en.vtt', 'en', 'English', CaptionSource::Uploader),
+        ]);
+    });
+
+    it('keeps the captions of the video it stores', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        Storage::fake('public');
+        Queue::fake();
+
+        $media = ytDlpHandlerRunning(ytDlpRunWritingCaptions(), title: 'Clip')->download('https://example.com/watch?v=1', 'dl-1');
+
+        $caption = $media->captions()->sole();
+        expect($caption->language)->toBe('en')
+            ->and($caption->source)->toBe(CaptionSource::Uploader)
+            ->and($caption->path)->toBe(dirname($media->path).'/'.MediaFilename::captionName($media->file_name, 'en'))
+            ->and(Storage::disk('public')->get($caption->path))->toBe("WEBVTT\n");
     });
 
     it('resolves cookies and arguments from the site URL when given', function () {

@@ -2,6 +2,7 @@
 
 use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
+use App\Models\Caption;
 use App\Models\Media;
 use App\Services\Maintenance\BackupService;
 use App\Services\ThumbnailService;
@@ -30,8 +31,9 @@ afterEach(function () {
  * @param  list<array<string, mixed>>  $media
  * @param  list<array<string, mixed>>|null  $albums
  * @param  list<array{tag: string, type: string, id: int}>  $taggables
+ * @param  list<array<string, mixed>>|null  $captions  without them the backup predates captions
  */
-function sqliteBackup(string $dir, array $media, ?array $albums = null, array $taggables = []): string
+function sqliteBackup(string $dir, array $media, ?array $albums = null, array $taggables = [], ?array $captions = null): string
 {
     $path = $dir.'/backup.sqlite';
     $db = new PDO('sqlite:'.$path);
@@ -61,6 +63,15 @@ function sqliteBackup(string $dir, array $media, ?array $albums = null, array $t
                 ->execute([$i + 1, json_encode(['en' => $link['tag']]), json_encode(['en' => $link['tag']])]);
             $db->prepare('INSERT INTO taggables (tag_id, taggable_type, taggable_id) VALUES (?, ?, ?)')
                 ->execute([$i + 1, $link['type'], $link['id']]);
+        }
+    }
+
+    if ($captions !== null) {
+        $db->exec('CREATE TABLE captions (id INTEGER PRIMARY KEY, media_id INTEGER, language TEXT, label TEXT NULL, source TEXT, path TEXT, created_at TEXT, updated_at TEXT)');
+        foreach ($captions as $row) {
+            $columns = implode(', ', array_keys($row));
+            $placeholders = implode(', ', array_fill(0, count($row), '?'));
+            $db->prepare("INSERT INTO captions ({$columns}) VALUES ({$placeholders})")->execute(array_values($row));
         }
     }
 
@@ -231,4 +242,31 @@ it('does not take one upload for another because both are local', function () {
 
     expect($result['imported'])->toBe(1)
         ->and($result['duplicates'])->toBe([]);
+});
+
+it('restores the captions of a video that is still here, when their files are too', function () {
+    $this->mock(ThumbnailService::class)->shouldReceive('generateThumbnail')->andReturn(null);
+    Storage::disk('public')->put('media/f1', 'video bytes');
+    Storage::disk('public')->put('media/f1.en.vtt', "WEBVTT\n");
+    $content = sqliteBackup($this->backupDir, [backupMediaRow(1, 'Clip', 'video/mp4', 'https://example.com/watch?v=1')], captions: [
+        ['id' => 7, 'media_id' => 1, 'language' => 'en', 'label' => 'English', 'source' => 'uploader', 'path' => 'media/f1.en.vtt'],
+        ['id' => 8, 'media_id' => 1, 'language' => 'de-orig', 'label' => null, 'source' => 'automatic', 'path' => 'media/f1.de-orig.vtt'],
+    ]);
+
+    app(BackupService::class)->restoreFromBackup($content);
+
+    expect(Media::sole()->captions()->get(['language', 'label', 'source', 'path'])->toArray())->toBe([
+        ['language' => 'en', 'label' => 'English', 'source' => 'uploader', 'path' => 'media/f1.en.vtt'],
+    ]);
+});
+
+it('leaves the captions of a video it fetches again to that download', function () {
+    $content = sqliteBackup($this->backupDir, [backupMediaRow(1, 'Clip', 'video/mp4', 'https://example.com/watch?v=1')], captions: [
+        ['id' => 7, 'media_id' => 1, 'language' => 'en', 'label' => 'English', 'source' => 'uploader', 'path' => 'media/f1.en.vtt'],
+    ]);
+
+    app(BackupService::class)->restoreFromBackup($content);
+
+    expect(Caption::count())->toBe(0);
+    Queue::assertPushed(ProcessRestoreDownloadJob::class, 1);
 });

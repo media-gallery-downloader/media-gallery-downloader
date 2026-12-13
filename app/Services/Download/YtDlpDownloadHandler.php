@@ -54,8 +54,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
 
         try {
             $fetched = $this->fetch($url, $tempDir, $progressCallback);
+            $media = $this->storeAndCreateMedia($fetched['file'], $fetched['title'], $url);
+            CaptionFiles::store($media, $fetched['captions']);
 
-            return $this->storeAndCreateMedia($fetched['file'], $fetched['title'], $url);
+            return $media;
         } finally {
             $this->cleanupTempDirectory($tempDir);
         }
@@ -63,11 +65,12 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
 
     /**
      * Run yt-dlp on $url into $tempDir (metadata, then the download) and
-     * return the downloaded video and its title. Cookies and extra arguments
+     * return the downloaded video, its title and its captions (see
+     * YtDlpCaptions::found). Cookies and extra arguments
      * are those of $siteUrl when given: a Reddit post's video is fetched from
      * v.redd.it with the post's site settings.
      *
-     * @return array{file: string, title: string}
+     * @return array{file: string, title: string, captions: list<DownloadedCaption>}
      */
     public function fetch(string $url, string $tempDir, ?callable $progressCallback = null, ?string $siteUrl = null): array
     {
@@ -85,7 +88,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
 
             $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies);
 
-            return ['file' => $downloadedFile, 'title' => (string) $videoTitle];
+            return ['file' => $downloadedFile, 'title' => (string) $videoTitle, 'captions' => YtDlpCaptions::found($downloadedFile)];
         } finally {
             $cookies?->writeBack();
             $this->siteUrl = null;
@@ -231,7 +234,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // Add cookie arguments
         $command = array_merge($command, self::cookieArguments($cookies));
 
-        $command = array_merge($command, YtDlpCaptions::arguments());
+        $command = array_merge($command, YtDlpCaptions::arguments(dirname($outputTemplate)));
 
         // Extra arguments go last, right before "--" (which stops the URL
         // from ever being read as an option) and the URL: they can override

@@ -106,6 +106,27 @@ class MediaFilename
     }
 
     /**
+     * The filename of a caption track of a video: `<base>.<language>.vtt`,
+     * beside the video. The base's title is shortened when needed so the
+     * name fits MAX_BYTES, and the language keeps only letters, digits, "-" and "_",
+     * so the result is one path segment.
+     *
+     * @psalm-taint-escape file
+     */
+    public static function captionName(string $videoFileName, string $language): string
+    {
+        $suffix = '.'.preg_replace('/[^A-Za-z0-9_-]/', '', $language).'.vtt';
+        $base = pathinfo($videoFileName, PATHINFO_FILENAME);
+
+        // Shorten the title, never the "-<timestamp>" (and "-2", …) after
+        // it: that's what keeps videos of the same title apart.
+        preg_match('/-\d+(?:-\d+)?$/', $base, $match);
+        $tail = $match[0] ?? '';
+
+        return self::capToBytes(substr($base, 0, strlen($base) - strlen($tail)), self::MAX_BYTES - strlen($suffix) - strlen($tail)).$tail.$suffix;
+    }
+
+    /**
      * Public URL for a stored path, with each path segment URL-encoded so that
      * spaces and special characters are safe in `src`/`href` attributes. The
      * underlying `path`/`file_name` stay raw for filesystem operations.

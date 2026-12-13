@@ -11,12 +11,14 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Tags\HasTags;
 use Spatie\Tags\Tag;
 
 /**
  * @property-read Collection<int, Tag> $tags
+ * @property-read Collection<int, Caption> $captions
  */
 class Media extends Model
 {
@@ -47,6 +49,16 @@ class Media extends Model
     public function album(): BelongsTo
     {
         return $this->belongsTo(Album::class);
+    }
+
+    /**
+     * The video's caption tracks (see Caption).
+     *
+     * @return HasMany<Caption, $this>
+     */
+    public function captions(): HasMany
+    {
+        return $this->hasMany(Caption::class);
     }
 
     /**
@@ -114,6 +126,12 @@ class Media extends Model
             // Delete the thumbnail
             if ($media->thumbnail_path && Storage::disk('public')->exists($media->thumbnail_path)) {
                 Storage::disk('public')->delete($media->thumbnail_path);
+            }
+
+            // Delete the caption files; the database drops their rows with
+            // the video's.
+            foreach ($media->captions as $caption) {
+                Storage::disk('public')->delete($caption->path);
             }
         });
     }

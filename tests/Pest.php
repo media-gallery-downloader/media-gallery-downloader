@@ -129,6 +129,21 @@ function ytDlpExpiredCookiesWarning(string $platform = 'YouTube'): string
 
 /**
  * PHP code for a faked yt-dlp run (see ytDlpHandlerRunning() and
+ * restoreJobRunning()): yt-dlp saved Clip.mp4 with the uploader's English
+ * captions, and printed what it knew about them (see YtDlpCaptions).
+ */
+function ytDlpRunWritingCaptions(): string
+{
+    $metadata = json_encode([
+        'subtitles' => ['en' => [['ext' => 'json3', 'name' => 'English']]],
+        'requested_subtitles' => ['en' => ['ext' => 'vtt']],
+    ])."\n";
+
+    return 'file_put_contents("Clip.mp4", "video"); file_put_contents("Clip.en.vtt", "WEBVTT\n"); file_put_contents("mgd-captions.json", '.var_export($metadata, true).');';
+}
+
+/**
+ * PHP code for a faked yt-dlp run (see ytDlpHandlerRunning() and
  * restoreJobRunning()): yt-dlp warned the cookies have expired, then failed.
  */
 function ytDlpRunFailingAfterExpiredCookies(): string

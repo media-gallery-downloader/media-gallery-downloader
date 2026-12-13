@@ -4,6 +4,7 @@ use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
 use App\Models\Media;
 use App\Services\Maintenance\BackupService;
+use App\Services\ThumbnailService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -55,6 +56,24 @@ it('adds nothing when the same dump is restored again', function (string $fixtur
         ->and(Media::count())->toBe(4)
         ->and(Album::count())->toBe(1);
 })->with('dumps');
+
+it('restores the captions in a SQL dump', function () {
+    $this->mock(ThumbnailService::class)->shouldReceive('generateThumbnail')->andReturn(null);
+    Storage::disk('public')->put('media/f1.mp4', 'video bytes');
+    Storage::disk('public')->put('media/f1.en.vtt', "WEBVTT\n");
+    $dump = <<<'SQL'
+        CREATE TABLE media (id integer primary key, name varchar, mime_type varchar, size integer, file_name varchar, path varchar, url varchar, source varchar, thumbnail_path varchar, created_at datetime, updated_at datetime);
+        INSERT INTO media VALUES(1,'Clip','video/mp4',11,'f1.mp4','media/f1.mp4','/storage/media/f1.mp4','https://example.com/watch?v=1',NULL,'2026-12-01 10:00:00','2026-12-01 10:00:00');
+        CREATE TABLE captions (id integer primary key, media_id integer, language varchar, label varchar, source varchar, path varchar, created_at datetime, updated_at datetime);
+        INSERT INTO captions VALUES(3,1,'en','English','uploader','media/f1.en.vtt','2026-12-01 10:00:00','2026-12-01 10:00:00');
+        SQL;
+
+    app(BackupService::class)->restoreFromBackup($dump);
+
+    expect(Media::sole()->captions()->get(['language', 'label', 'source', 'path'])->toArray())->toBe([
+        ['language' => 'en', 'label' => 'English', 'source' => 'uploader', 'path' => 'media/f1.en.vtt'],
+    ]);
+});
 
 it('refuses a file that is neither a SQLite backup nor a dump with media', function () {
     app(BackupService::class)->restoreFromBackup("CREATE TABLE notes (id integer);\nINSERT INTO notes VALUES (1);");

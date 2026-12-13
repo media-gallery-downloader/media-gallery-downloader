@@ -3,6 +3,7 @@
 namespace App\Services\Maintenance;
 
 use App\Models\Album;
+use App\Models\Caption;
 use App\Models\Media;
 use App\Settings\MaintenanceSettings;
 use Illuminate\Support\Facades\Cache;
@@ -60,10 +61,12 @@ class CleanupService extends BaseMaintenanceService
         $deletedCount = 0;
         $disk = Storage::disk('public');
 
-        // Get all media file paths from database
+        // Get all media file paths from database, the videos' caption files
+        // beside them included
         $dbPaths = Media::pluck('path')->filter()->toArray();
         $dbThumbnails = Media::pluck('thumbnail_path')->filter()->toArray();
-        $knownPaths = array_merge($dbPaths, $dbThumbnails);
+        $dbCaptions = Caption::pluck('path')->toArray();
+        $knownPaths = array_merge($dbPaths, $dbThumbnails, $dbCaptions);
 
         // Scan media directory
         $files = $disk->allFiles('media');
