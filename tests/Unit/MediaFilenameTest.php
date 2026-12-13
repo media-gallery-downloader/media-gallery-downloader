@@ -60,6 +60,11 @@ describe('MediaFilename::build', function () {
         expect(MediaFilename::build('Clip', 1749134400, '.MP4'))->toBe('Clip-1749134400.mp4');
     });
 
+    it('keeps only the letters and digits of the extension, so the name is one path segment', function () {
+        expect(MediaFilename::build('Clip', 1749134400, 'mp4/../../x'))->toBe('Clip-1749134400.mp4x')
+            ->and(MediaFilename::build('Clip', 1749134400, "jpg\\\0"))->toBe('Clip-1749134400.jpg');
+    });
+
     it('uses the fallback title for empty input', function () {
         expect(MediaFilename::build('', 1749134400, 'mkv'))->toBe('video-1749134400.mkv');
     });

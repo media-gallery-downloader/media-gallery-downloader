@@ -41,6 +41,11 @@ class MediaFilename
     /**
      * Build `<title>-<timestamp>.<ext>`, capping the total at MAX_BYTES bytes
      * without splitting a multibyte character.
+     *
+     * The result is one path segment whatever the input: the title loses its
+     * separators and the extension keeps only letters and digits.
+     *
+     * @psalm-taint-escape file
      */
     public static function build(string $title, int $timestamp, string $extension): string
     {
@@ -54,7 +59,10 @@ class MediaFilename
 
     /**
      * Build a filename that does not already exist in `$directory` on `$disk`,
-     * appending `-2`, `-3`, … (re-capped to MAX_BYTES) on collision.
+     * appending `-2`, `-3`, … (re-capped to MAX_BYTES) on collision. Like
+     * build(), the result is one path segment.
+     *
+     * @psalm-taint-escape file
      */
     public static function generate(
         string $title,
@@ -116,7 +124,9 @@ class MediaFilename
 
     private static function extPart(string $extension): string
     {
-        $ext = ltrim(strtolower($extension), '.');
+        // Letters and digits only, which every media extension is: no dot,
+        // separator or control character gets into the name this way.
+        $ext = (string) preg_replace('/[^a-z0-9]/', '', strtolower($extension));
 
         return $ext !== '' ? '.'.$ext : '';
     }
