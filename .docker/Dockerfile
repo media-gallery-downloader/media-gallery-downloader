@@ -3,7 +3,7 @@
 # =============================================================================
 # Built assets are arch-independent, so this stage always runs natively on the
 # build host — deno (V8) can SIGILL under qemu when emulating the arm64 leg.
-FROM --platform=$BUILDPLATFORM denoland/deno:2.9.8 AS frontend-builder
+FROM --platform=$BUILDPLATFORM denoland/deno:2.9.9 AS frontend-builder
 
 WORKDIR /app
 
@@ -164,7 +164,7 @@ RUN sed -i 's/<policy domain="coder" rights="none" pattern="PDF" \/>/<policy dom
 # --break-system-packages. Wheels only (manylinux, amd64 + arm64) so nothing is
 # compiled; pip is purged again in the same layer. Keep the version inside the
 # range yt-dlp supports (yt_dlp/networking/_curlcffi.py).
-ARG CURL_CFFI_VERSION=0.16.3
+ARG CURL_CFFI_VERSION=0.17.0
 RUN apt-get update && apt-get install -yqq --no-install-recommends python3-pip \
     && pip3 install --break-system-packages --no-cache-dir --only-binary=:all: \
         --root-user-action=ignore --disable-pip-version-check \
@@ -176,7 +176,7 @@ RUN apt-get update && apt-get install -yqq --no-install-recommends python3-pip \
 
 # yt-dlp nightly (owned by app user for in-app updates). The plain `yt-dlp`
 # asset is the arch-independent zipapp, run by the system python3.
-ARG YTDLP_VERSION=2026.10.21.233146
+ARG YTDLP_VERSION=2026.12.12.235104
 RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${YTDLP_VERSION}/yt-dlp" -o /usr/local/bin/yt-dlp && \
     chmod a+rx /usr/local/bin/yt-dlp && \
     ln -sf /usr/local/bin/yt-dlp /usr/bin/youtube-dl
@@ -207,7 +207,7 @@ RUN chmod a+rx /usr/local/bin/gallery-dl && gallery-dl --version
 # is set by BuildKit for each platform being built; anything without a Linux
 # deno build mapped here fails the build instead of shipping a foreign binary.
 ARG TARGETARCH
-ARG DENO_VERSION=2.9.8
+ARG DENO_VERSION=2.9.9
 RUN case "${TARGETARCH:-}" in \
         amd64) deno_arch=x86_64 ;; \
         arm64) deno_arch=aarch64 ;; \

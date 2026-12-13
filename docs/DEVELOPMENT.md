@@ -388,6 +388,9 @@ The image pins its tools so each build states exactly what it ships:
 
 The in-app updater still moves yt-dlp, Deno and gallery-dl to their latest
 releases at runtime; the pins only decide what a fresh container starts with.
+Bring all three to their latest releases before pushing work that will merge to
+`master`: every merge publishes an image, and one built with old tools makes
+users update them straight after installing.
 
 `composer.json` pins `config.platform.php` (e.g. `8.4.27`): Composer and
 Dependabot resolve PHP packages against that version, not the machine's. Bump it
