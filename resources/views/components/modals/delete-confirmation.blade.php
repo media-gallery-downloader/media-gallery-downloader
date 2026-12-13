@@ -3,13 +3,17 @@
         open: false,
         id: null,
         name: '',
+        // 'album' deletes the album with all of its items; anything else is
+        // one media item.
+        kind: 'media',
         isDeleting: false,
         async deleteItem() {
             this.isDeleting = true;
             try {
                 const token = document.querySelector('meta[name=\'csrf-token\']').getAttribute('content');
                 
-                const response = await fetch(`/api/media/${this.id}`, {
+                const endpoint = this.kind === 'album' ? 'albums' : 'media';
+                const response = await fetch(`/api/${endpoint}/${this.id}`, {
                     method: 'DELETE',
                     headers: { 
                         'X-CSRF-TOKEN': token, 
@@ -38,6 +42,7 @@
         open = true;
         id = $event.detail.id;
         name = $event.detail.name;
+        kind = $event.detail.kind ?? 'media';
     "
     x-show="open"
     style="display: none"
@@ -47,7 +52,7 @@
     <div @click.away="open = false" class="relative w-full max-w-sm bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden border border-white dark:border-gray-700">
         <!-- Modal header -->
         <div class="flex justify-between items-center p-3 border-b border-gray-200 dark:border-gray-700 bg-red-50 dark:bg-gray-900">
-            <h3 class="text-base font-medium text-gray-900 dark:text-white">Delete Media Item</h3>
+            <h3 class="text-base font-medium text-gray-900 dark:text-white" x-text="kind === 'album' ? 'Delete Album' : 'Delete Media Item'"></h3>
             <button @click="open = false" class="text-gray-400 hover:text-gray-500 focus:outline-none">
                 <x-heroicon-m-x-mark class="w-5 h-5" />
             </button>
@@ -67,15 +72,17 @@
                 </p>
             </div>
 
-            <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-                This action cannot be undone. The file will be permanently deleted from the server.
+            <p class="mt-2 text-sm text-gray-500 dark:text-gray-400"
+                x-text="kind === 'album'
+                    ? 'This action cannot be undone. Every item in the album and its file will be permanently deleted from the server.'
+                    : 'This action cannot be undone. The file will be permanently deleted from the server.'">
             </p>
         </div>
 
         <!-- Modal footer -->
         <div class="flex justify-between p-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
             <button
-                @click.prevent.stop="open = false; id = null; name = '';"
+                @click.prevent.stop="open = false; id = null; name = ''; kind = 'media';"
                 class="px-3 py-1.5 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-600 text-sm">
                 Cancel
             </button>

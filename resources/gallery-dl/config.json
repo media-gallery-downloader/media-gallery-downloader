@@ -1,0 +1,11 @@
+{
+    "//": "mgd's built-in gallery-dl settings. mgd runs gallery-dl with --config-ignore and this file, so user or system gallery-dl configs never apply. The generic and ytdl extractors stay at gallery-dl's default (off), so unsupported URLs fall through to yt-dlp.",
+    "extractor": {
+        "reddit": {
+            "api": "rest",
+            "ciphers": "chrome",
+            "tls12": false,
+            "comments": 0
+        }
+    }
+}

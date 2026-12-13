@@ -1,11 +1,18 @@
 <?php
 
+use App\Jobs\ProcessDownloadJob;
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\Media;
 use App\Services\Download\InvalidYtDlpArgumentsException;
+use App\Services\GalleryDl\GalleryDl;
+use App\Services\GalleryDl\GalleryDlPost;
+use App\Services\GalleryDl\GalleryDlRunOptions;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
+use App\Support\Deadline;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
@@ -57,5 +64,101 @@ describe('ProcessRestoreDownloadJob yt-dlp command', function () {
         ]);
 
         expect(fn () => restoreJobCommand())->toThrow(InvalidYtDlpArgumentsException::class, '-o is not allowed');
+    });
+});
+
+describe('ProcessRestoreDownloadJob images', function () {
+    beforeEach(function () {
+        Storage::fake('public');
+    });
+
+    it('re-fetches an image item with gallery-dl', function () {
+        $calls = new ArrayObject;
+        app()->instance(GalleryDl::class, new class($calls) extends GalleryDl
+        {
+            public function __construct(private ArrayObject $calls)
+            {
+                parent::__construct();
+            }
+
+            public function listPost(string $url, GalleryDlRunOptions $options, string $workingDirectory): GalleryDlPost
+            {
+                $this->calls[] = ['list', $url];
+
+                return GalleryDlPost::fromJson(galleryDlFixture('imgur-single-image'), $url);
+            }
+
+            public function download(string $url, array $items, string $directory, GalleryDlRunOptions $options, ?callable $onFile = null): string
+            {
+                $this->calls[] = ['download', $url, count($items)];
+                $image = imagecreatetruecolor(4, 4);
+                imagejpeg($image, sprintf('%s/item_%04d.%s', $directory, $items[0]->index, $items[0]->extension));
+                imagedestroy($image);
+
+                return '';
+            }
+        });
+        $media = Media::factory()->create([
+            'name' => 'Sunset',
+            'mime_type' => 'image/jpeg',
+            'source' => 'https://i.imgur.com/Ab3dE7g.jpg',
+            'path' => 'media/missing.jpg',
+            'file_name' => 'missing.jpg',
+            'thumbnail_path' => null,
+        ]);
+
+        (new ProcessRestoreDownloadJob($media->id))->handle();
+
+        $media->refresh();
+        expect($calls->getArrayCopy())->toBe([
+            ['list', 'https://i.imgur.com/Ab3dE7g.jpg'],
+            ['download', 'https://i.imgur.com/Ab3dE7g.jpg', 1],
+        ])
+            ->and($media->path)->not->toBe('media/missing.jpg')
+            ->and($media->path)->toEndWith('.jpg')
+            ->and(Storage::disk('public')->exists($media->path))->toBeTrue()
+            ->and($media->url)->toBe('/storage/'.$media->path)
+            ->and(glob(storage_path('app/temp/gallerydl_restore_*')))->toBe([]);
+    });
+
+    it('re-fetches an image from the page its source points at', function () {
+        // An image saved from https://imgur.com/gallery/… : that page only
+        // points at the image's own page, which gallery-dl lists instead.
+        $calls = new ArrayObject;
+        app()->instance(GalleryDl::class, new class($calls) extends GalleryDl
+        {
+            public function __construct(private ArrayObject $calls)
+            {
+                parent::__construct();
+            }
+
+            public function listPost(string $url, GalleryDlRunOptions $options, string $workingDirectory): GalleryDlPost
+            {
+                return GalleryDlPost::fromJson(galleryDlFixture('imgur-single-image'), 'https://imgur.com/Ab3dE7g');
+            }
+
+            public function download(string $url, array $items, string $directory, GalleryDlRunOptions $options, ?callable $onFile = null): string
+            {
+                $this->calls[] = $url;
+                $left = app(Deadline::class)->cap(0);
+                $this->calls[] = $left > 0 && $left <= 7200 - ProcessDownloadJob::WRAP_UP_SECONDS ? 'within the deadline' : 'no deadline';
+                $image = imagecreatetruecolor(4, 4);
+                imagejpeg($image, sprintf('%s/item_%04d.%s', $directory, $items[0]->index, $items[0]->extension));
+                imagedestroy($image);
+
+                return '';
+            }
+        });
+        $media = Media::factory()->create([
+            'mime_type' => 'image/jpeg',
+            'source' => 'https://imgur.com/gallery/sunset-Ab3dE7g',
+            'path' => 'media/missing.jpg',
+        ]);
+
+        (new ProcessRestoreDownloadJob($media->id))->handle();
+
+        expect($calls->getArrayCopy())->toBe(['https://imgur.com/Ab3dE7g', 'within the deadline'])
+            ->and(app(Deadline::class)->passed())->toBeFalse()
+            ->and(Storage::disk('public')->exists($media->refresh()->path))->toBeTrue();
     });
 });

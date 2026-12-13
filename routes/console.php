@@ -59,6 +59,16 @@ try {
         }
     );
 
+    // Schedule gallery-dl update
+    $scheduleTask(
+        $settings->gallerydl_schedule_days ?? [],
+        $settings->gallerydl_schedule_time,
+        'update-gallerydl',
+        function () {
+            app(MaintenanceService::class)->updateGalleryDl();
+        }
+    );
+
     // Schedule duplicate removal
     $scheduleTask(
         $settings->duplicates_schedule_days ?? [],

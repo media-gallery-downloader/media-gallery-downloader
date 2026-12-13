@@ -7,7 +7,8 @@ A web application built with Laravel and FrankenPHP for downloading and managing
 ## Features
 
 - **Multi-source Media Downloading**: Download content from various online platforms
-- **Direct File Upload**: Upload local media files directly to the gallery
+- **Image Galleries**: Imgur albums, Reddit galleries and other posts [gallery-dl](https://codeberg.org/mikf/gallery-dl) supports are saved as albums you step through; single images are saved as images (see [Galleries and Images](docs/CONFIGURATION.md#galleries-and-images))
+- **Direct File Upload**: Upload videos, or archives of them, to the gallery
 - **Gallery Management**: Organize downloaded media in a gallery interface
 - **Readable Filenames**: Files are stored as `<title>-<timestamp>.<ext>` (see [Media Filenames](docs/CONFIGURATION.md#media-filenames))
 - **High Performance**: Built on FrankenPHP for optimal performance
@@ -23,6 +24,7 @@ A web application built with Laravel and FrankenPHP for downloading and managing
 - **Backend**: Laravel 12, PHP 8.4, FrankenPHP
 - **Frontend**: Filament 3, Alpine.js, Tailwind CSS v4
 - **Frontend Build**: Deno + Vite + Laravel Vite Plugin
+- **Gallery Downloads**: gallery-dl
 - **Unit Testing**: Pest PHP
 - **Acceptance Testing**: Deno with Playwright
 - **Database**: SQLite
@@ -115,10 +117,10 @@ The application will automatically:
 
 > [!WARNING]
 > **This application has no built-in authentication.** The admin panel and all of
-> its pages — Home, Settings, Logs, Queue, media management — as well as the
-> media-delete and database-backup-download routes are accessible to anyone who
-> can reach the app over the network. The app is designed to run on a trusted,
-> private network.
+> its pages — Home, Queue, Logs, Settings, Stats, media management — as well as
+> the routes that delete media and albums and download database backups are
+> accessible to anyone who can reach the app over the network. The app is
+> designed to run on a trusted, private network.
 >
 > **Do NOT expose this app directly to the public internet.** Put it behind an
 > authentication layer such as:
@@ -134,7 +136,7 @@ The application will automatically:
 
 - **[Deployment](docs/DEPLOYMENT.md)** — production setup, environment variables, reverse proxy, updating.
 - **[Backup & Restore](docs/BACKUP.md)** — creating and downloading backups, restoring, migrating to a new server.
-- **[Configuration](docs/CONFIGURATION.md)** — editing media & tags, sites (per-site cookies and arguments), yt-dlp options (global, per-site and per-download), filenames, playback & hardware re-encoding.
+- **[Configuration](docs/CONFIGURATION.md)** — editing media & tags, sites (per-site cookies and arguments), yt-dlp options (global, per-site and per-download), galleries & images, failed downloads & retries, filenames, playback & hardware re-encoding.
 - **[Bulk Import](docs/BULK_IMPORT.md)** — importing large numbers of files from a directory.
 - **[Development](docs/DEVELOPMENT.md)** — architecture, local development, frontend build, linting, testing.
 
@@ -148,18 +150,22 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Legal Notice
 
-This application automatically downloads and utilizes the following third-party software at runtime:
+The Docker image includes third-party software under its own licenses. mgd's own
+code is MIT; it runs yt-dlp, gallery-dl, FFmpeg and Deno as separate programs
+rather than building them into itself.
 
-- **yt-dlp**: Licensed under The Unlicense (Public Domain). Automatically downloaded from GitHub releases for media downloading functionality.
-- **Deno**: Licensed under MIT License. Automatically downloaded from GitHub releases for frontend build tooling.
-- **FFmpeg**: Licensed under LGPL v2.1+ (or GPL v2.1+ depending on build configuration). Installed via system package manager during container build.
-- **VAAPI GPU drivers** (optional `-vaapi` image only): the `latest-vaapi` image variant additionally installs the Intel Media Driver (`intel-media-va-driver-non-free`, from Debian's **non-free** component) and the AMD Mesa VAAPI drivers to enable GPU-accelerated re-encoding. The default image does **not** include these. Hardware H.264/HEVC encoding is subject to the same codec patent considerations noted for FFmpeg below.
+- **From the official FrankenPHP image:** FrankenPHP (MIT), which includes Caddy
+  (Apache-2.0), and PHP (PHP License). The PHP extensions mgd adds are built
+  from their own sources and keep their own licenses.
+- **Installed from outside Debian:** yt-dlp (Unlicense), gallery-dl (GPL-2.0; its
+  source is the installed package), Deno (MIT), and curl_cffi (MIT, with its own
+  build of curl) along with the Python packages it needs: cffi (MIT-0),
+  pycparser (BSD-3-Clause) and certifi (MPL-2.0).
+- **mgd's libraries:** the PHP libraries (Laravel, Filament and others) and the
+  JavaScript built into its pages keep their own licenses, mostly MIT.
+- **Everything else**, FFmpeg included, comes from Debian packages, whose
+  licenses are in `/usr/share/doc/<package>/copyright` and whose source is in
+  Debian's archive. The `-vaapi` image adds GPU drivers from Debian, including
+  the non-free Intel Media Driver.
 
-**Important**: These tools are not distributed with this application but are automatically obtained during installation/runtime. Users are responsible for:
-
-1. Ensuring compliance with the licensing terms of downloaded components
-2. Verifying that their use complies with the terms of service of any websites or platforms from which they download content
-3. Compliance with applicable copyright and intellectual property laws in their jurisdiction
-4. Understanding that some FFmpeg codecs may have patent restrictions
-
-By using this software, you acknowledge that you are responsible for the legal implications of downloading and using media content.
+You are responsible for following the terms of the sites you download from and the copyright law where you live. Some codecs used by FFmpeg and the GPU drivers may be covered by patents.

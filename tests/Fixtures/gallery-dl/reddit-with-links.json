@@ -1,0 +1,6 @@
+[
+  [2, {"category": "reddit", "subcategory": "submission", "id": "lnk0002", "title": "A post with links"}],
+  [3, "https://i.redd.it/own0001.jpg", {"category": "reddit", "subcategory": "submission", "extension": "jpg"}],
+  [6, "https://imgur.com/a/AbC1234", {"category": "reddit", "subcategory": "submission"}],
+  [6, "https://imgur.com/Ab3dE7g", {"category": "reddit", "subcategory": "submission"}]
+]

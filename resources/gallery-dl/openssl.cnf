@@ -1,0 +1,17 @@
+# OpenSSL settings for mgd's gallery-dl runs (set as OPENSSL_CONF).
+#
+# A TLS 1.2 minimum, so a site setting that turns TLS 1.2 off (Reddit's
+# tls12: false) leaves TLS 1.3. gallery-dl runs on Debian's urllib3 1.26,
+# which sets no minimum, and OpenSSL turns off every version above a gap:
+# without this, turning TLS 1.2 off leaves only TLS 1.0 and 1.1, which
+# sites refuse. Debian's own openssl.cnf sets nothing this replaces.
+openssl_conf = mgd_init
+
+[mgd_init]
+ssl_conf = mgd_ssl
+
+[mgd_ssl]
+system_default = mgd_tls
+
+[mgd_tls]
+MinProtocol = TLSv1.2

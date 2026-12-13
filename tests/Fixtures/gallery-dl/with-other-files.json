@@ -1,0 +1,60 @@
+[
+  [
+    2,
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "id": "oth0001",
+      "title": "Files post",
+      "num": 0
+    }
+  ],
+  [
+    3,
+    "https://example.org/files/f1.jpg",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "jpg",
+      "id": "oth0001",
+      "title": "Files post",
+      "num": 1
+    }
+  ],
+  [
+    3,
+    "https://example.org/files/f2.zip",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "zip",
+      "id": "oth0001",
+      "title": "Files post",
+      "num": 2
+    }
+  ],
+  [
+    3,
+    "https://example.org/files/f3.jpg",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "jpg",
+      "id": "oth0001",
+      "title": "Files post",
+      "num": 3
+    }
+  ],
+  [
+    3,
+    "https://example.org/files/f4.txt",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "txt",
+      "id": "oth0001",
+      "title": "Files post",
+      "num": 4
+    }
+  ]
+]

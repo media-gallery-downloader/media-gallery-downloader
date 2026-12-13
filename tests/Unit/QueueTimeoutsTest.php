@@ -103,6 +103,19 @@ it('gives download jobs longer than the yt-dlp runs inside them', function () {
         ->and($jobs[ProcessRestoreDownloadJob::class])->toBeGreaterThan($download);
 });
 
+// A download job's own work ends WRAP_UP_SECONDS before its timeout (see
+// App\Support\Deadline): every run inside it gets no more than the time left.
+// The deadline still has to leave room for one whole yt-dlp download, or no
+// slow download could ever finish.
+it('ends a download job\'s own work before its timeout, with room for a whole download', function () {
+    $jobs = queuedJobTimeouts();
+    $wrapUp = ProcessDownloadJob::WRAP_UP_SECONDS;
+
+    expect($wrapUp)->toBeGreaterThan(0)
+        ->and($jobs[ProcessDownloadJob::class] - $wrapUp)->toBeGreaterThan(config('mgd.timeouts.metadata') + config('mgd.timeouts.download'))
+        ->and($jobs[ProcessRestoreDownloadJob::class] - $wrapUp)->toBeGreaterThan(config('mgd.timeouts.download'));
+});
+
 // A throttled CDN serves around 100 KB/s: a few hundred MB takes most of an
 // hour. Five minutes (the old limit) fits about 35 MB at that rate.
 it('allows a single download at least an hour', function () {

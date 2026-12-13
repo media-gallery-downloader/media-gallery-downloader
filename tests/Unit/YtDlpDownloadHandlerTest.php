@@ -5,8 +5,10 @@ use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\Sites\SiteCookieCopy;
 use App\Settings\MaintenanceSettings;
+use App\Support\Deadline;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
 
@@ -93,6 +95,109 @@ describe('YtDlpDownloadHandler commands', function () {
         expect($handler->cookieFileUsed)->not->toBeNull()->not->toBe($this->site->cookiesPath())
             ->and(file_exists((string) $handler->cookieFileUsed))->toBeFalse()
             ->and(file_get_contents($this->site->cookiesPath()))->toContain('REFRESHED');
+    });
+
+    it('gives yt-dlp no more time than the download has left', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        app()->instance(Deadline::class, Deadline::in(50));
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            public ?Process $last = null;
+
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                return $this->last = new Process([PHP_BINARY, '-r', 'exit(1);'], $workingDirectory);
+            }
+        };
+
+        try {
+            $handler->fetch('https://example.com/watch?v=1', $this->runDir);
+        } catch (Exception) {
+        }
+
+        expect($handler->last?->getTimeout())->toBeLessThanOrEqual(50.0);
+    });
+
+    it('keeps a proxy password out of a yt-dlp run that timed out', function () {
+        // The timeout message quotes the whole command line.
+        fakeYtDlpArgumentHelper(['changed' => ['proxy']]);
+        $settings = app(MaintenanceSettings::class);
+        $settings->ytdlp_extra_args = '--proxy socks5://me:hunter22@proxy.example:1080';
+        $settings->save();
+        config(['mgd.timeouts.metadata' => 0.3]);
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                return new Process([PHP_BINARY, '-r', 'sleep(5);', '--', ...$command], $workingDirectory);
+            }
+        };
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(function (Exception $e) {
+                expect($e->getMessage())->toContain('exceeded the timeout')
+                    ->toContain('socks5://me:***@proxy.example:1080')
+                    ->not->toContain('hunter22')
+                    ->and($e->getPrevious())->toBeNull();
+            });
+    });
+
+    it('keeps a proxy password out of yt-dlp\'s error output', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['proxy']]);
+        $settings = app(MaintenanceSettings::class);
+        $settings->ytdlp_extra_args = '--proxy socks5://me:hunter22@proxy.example:1080';
+        $settings->save();
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            protected function process(array $command, ?string $workingDirectory): Process
+            {
+                return new Process([PHP_BINARY, '-r', 'fwrite(STDERR, "ERROR: Unable to connect to proxy socks5://me:hunter22@proxy.example:1080"); exit(1);'], $workingDirectory);
+            }
+        };
+
+        expect(fn () => $handler->fetch('https://example.com/watch?v=1', $this->runDir))
+            ->toThrow(fn (Exception $e) => expect($e->getMessage())->toContain('Unable to connect to proxy')->not->toContain('hunter22'));
+    });
+
+    it('resolves cookies and arguments from the site URL when given', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            public array $command = [];
+
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                $this->command = $this->buildMetadataCommand($url, $cookies);
+
+                throw new RuntimeException('stop before the download');
+            }
+        };
+
+        expect(fn () => $handler->fetch('https://v.redd.it/abc/DASHPlaylist.mpd', $this->runDir, null, 'https://www.example.com/post/1'))
+            ->toThrow(RuntimeException::class, 'stop before the download');
+
+        expect($handler->command)->toContain('--cookies')
+            ->and($handler->command)->toContain('--impersonate')
+            ->and(array_slice($handler->command, -2))->toBe(['--', 'https://v.redd.it/abc/DASHPlaylist.mpd']);
+    });
+
+    it('uses the file URL\'s own site without a site URL', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
+        $handler = new class extends YtDlpDownloadHandler
+        {
+            public array $command = [];
+
+            protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
+            {
+                $this->command = $this->buildMetadataCommand($url, $cookies);
+
+                throw new RuntimeException('stop before the download');
+            }
+        };
+
+        expect(fn () => $handler->fetch('https://v.redd.it/abc/DASHPlaylist.mpd', $this->runDir))->toThrow(RuntimeException::class);
+
+        expect($handler->command)->not->toContain('--cookies');
     });
 
     it('adds the download\'s one-off arguments last, right before the URL', function () {

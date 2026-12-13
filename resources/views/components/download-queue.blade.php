@@ -41,6 +41,9 @@
                         <div class="text-sm font-medium text-gray-900 dark:text-white truncate" x-text="item.url"></div>
                         <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                             Method: <span x-text="item.method || 'unknown'"></span> •
+                            <template x-if="item.album_progress">
+                                <span><span x-text="item.album_progress"></span> •</span>
+                            </template>
                             Added: <span x-text="new Date(item.added_at).toLocaleString()"></span>
                         </div>
                     </div>

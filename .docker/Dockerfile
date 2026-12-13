@@ -155,8 +155,8 @@ RUN sed -i 's/<policy domain="coder" rights="none" pattern="PDF" \/>/<policy dom
 
 # Bundled tool versions are pinned so each image states exactly what it ships,
 # and bumping one changes its layers' cache key (a floating "latest" URL keeps
-# hitting a stale cached layer). The in-app updater still moves yt-dlp and deno
-# to their latest releases at runtime.
+# hitting a stale cached layer). The in-app updater still moves yt-dlp, deno and
+# gallery-dl to their latest releases at runtime.
 
 # curl_cffi lets yt-dlp impersonate browsers (some sites, e.g. Reddit, require
 # it). The yt-dlp zipapp runs on Debian's system python3, so install it there.
@@ -181,6 +181,28 @@ RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/downloa
     chmod a+rx /usr/local/bin/yt-dlp && \
     ln -sf /usr/local/bin/yt-dlp /usr/bin/youtube-dl
 
+# gallery-dl downloads image galleries (Imgur albums, Reddit galleries, ...). It
+# is GPL-2.0 and runs as a separate program; the installed wheel is its source.
+# The wheel is pure Python and runs in place through the wrapper on the system
+# python3, which supplies its one dependency (python3-requests) and PySocks
+# (python3-socks), without which a socks5:// --proxy fails every listing. The
+# app user owns the wheel so the in-app updater can replace it. Bumping
+# GALLERYDL_VERSION needs the wheel's sha256 from
+# https://pypi.org/pypi/gallery-dl/<version>/json as well.
+ARG GALLERYDL_VERSION=1.32.22
+ARG GALLERYDL_SHA256=f174599733cb80aa579efc14304850de9b1704f217b220b52bbd34f9d5187655
+RUN apt-get update && apt-get install -yqq --no-install-recommends python3-requests python3-socks \
+    && python3 -I -c "import urllib3.contrib.socks" \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/local/lib/gallery-dl \
+    && curl -fsSL "https://files.pythonhosted.org/packages/py3/g/gallery_dl/gallery_dl-${GALLERYDL_VERSION}-py3-none-any.whl" \
+        -o /usr/local/lib/gallery-dl/gallery_dl.whl \
+    && echo "${GALLERYDL_SHA256}  /usr/local/lib/gallery-dl/gallery_dl.whl" | sha256sum -c - \
+    && chmod a+r /usr/local/lib/gallery-dl/gallery_dl.whl
+COPY .docker/gallery-dl /usr/local/bin/gallery-dl
+RUN chmod a+rx /usr/local/bin/gallery-dl && gallery-dl --version
+
 # Add deno for runtime use (owned by app user for in-app updates). TARGETARCH
 # is set by BuildKit for each platform being built; anything without a Linux
 # deno build mapped here fails the build instead of shipping a foreign binary.
@@ -194,7 +216,9 @@ RUN case "${TARGETARCH:-}" in \
     curl -fsSL "https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-${deno_arch}-unknown-linux-gnu.zip" -o /tmp/deno.zip && \
     unzip -o /tmp/deno.zip -d /usr/local/bin && \
     chmod a+rx /usr/local/bin/deno && \
-    rm /tmp/deno.zip
+    rm /tmp/deno.zip && \
+    mkdir -p /usr/share/doc/deno && \
+    curl -fsSL "https://raw.githubusercontent.com/denoland/deno/v${DENO_VERSION}/LICENSE.md" -o /usr/share/doc/deno/LICENSE.md
 
 # Copy and configure PHP
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
@@ -203,7 +227,7 @@ COPY .docker/php.ini ${PHP_INI_DIR}/conf.d/custom.ini
 # Create app user before copying files
 RUN groupadd -g 1000 app && \
     useradd -u 1000 -g app -m app && \
-    chown app:app /usr/local/bin/yt-dlp /usr/local/bin/deno
+    chown app:app /usr/local/bin/yt-dlp /usr/local/bin/deno /usr/local/lib/gallery-dl/gallery_dl.whl
 
 # Copy supervisor configuration
 COPY .docker/supervisord.conf /etc/supervisor/supervisord.conf

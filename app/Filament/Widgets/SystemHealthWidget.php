@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Services\GalleryDl\GalleryDl;
 use App\Services\UpdaterService;
 use Filament\Notifications\Notification;
 use Filament\Widgets\Widget;
@@ -25,6 +26,8 @@ class SystemHealthWidget extends Widget
     public ?array $ffmpegData = null;
 
     public ?array $denoData = null;
+
+    public ?array $galleryDlData = null;
 
     public ?array $phpData = null;
 
@@ -55,6 +58,11 @@ class SystemHealthWidget extends Widget
     public function loadDenoData(): void
     {
         $this->denoData = Cache::remember('health_deno_data', 300, fn () => $this->getDenoInfo());
+    }
+
+    public function loadGalleryDlData(): void
+    {
+        $this->galleryDlData = Cache::remember('health_gallerydl_data', 300, fn () => $this->getGalleryDlInfo());
     }
 
     public function updateYtdlp(): void
@@ -145,6 +153,50 @@ class SystemHealthWidget extends Widget
         }
     }
 
+    public function updateGalleryDl(): void
+    {
+        try {
+            $updater = app(UpdaterService::class);
+            $previousVersion = $this->galleryDlData['current_version'] ?? null;
+
+            $result = $updater->downloadAndInstallGalleryDl();
+
+            if ($result) {
+                // Clear the cache to get fresh version info
+                Cache::forget('health_gallerydl_data');
+                $this->galleryDlData = $this->getGalleryDlInfo();
+
+                $newVersion = $this->galleryDlData['current_version'] ?? null;
+
+                if ($previousVersion && $newVersion && $previousVersion !== $newVersion) {
+                    Notification::make()
+                        ->title('gallery-dl Updated')
+                        ->body("Successfully updated from {$previousVersion} to {$newVersion}")
+                        ->success()
+                        ->send();
+                } else {
+                    Notification::make()
+                        ->title('gallery-dl Update Complete')
+                        ->body('gallery-dl has been updated successfully.')
+                        ->success()
+                        ->send();
+                }
+            } else {
+                Notification::make()
+                    ->title('Update Failed')
+                    ->body('Failed to update gallery-dl. Check the logs for more information.')
+                    ->danger()
+                    ->send();
+            }
+        } catch (\Exception $e) {
+            Notification::make()
+                ->title('Update Error')
+                ->body('An error occurred: '.$e->getMessage())
+                ->danger()
+                ->send();
+        }
+    }
+
     public function getHealthData(): array
     {
         return Cache::remember('system_health_data', 300, function () {
@@ -153,6 +205,7 @@ class SystemHealthWidget extends Widget
                 'ytdlp' => $this->getYtdlpInfo(),
                 'ffmpeg' => $this->getFfmpegInfo(),
                 'deno' => $this->getDenoInfo(),
+                'gallerydl' => $this->getGalleryDlInfo(),
                 'php' => $this->getPhpInfo(),
                 'disk' => $this->getDiskInfo(),
             ];
@@ -304,6 +357,32 @@ class SystemHealthWidget extends Widget
         }
     }
 
+    protected function getGalleryDlInfo(): array
+    {
+        try {
+            $currentVersion = app(GalleryDl::class)->version();
+            $latestVersion = app(UpdaterService::class)->galleryDlLatestRelease()['version'] ?? null;
+
+            $isUpToDate = $currentVersion && $latestVersion
+                ? version_compare($currentVersion, $latestVersion, '>=')
+                : null;
+
+            return [
+                'installed' => $currentVersion !== null,
+                'current_version' => $currentVersion,
+                'latest_version' => $latestVersion,
+                'is_up_to_date' => $isUpToDate,
+            ];
+        } catch (\Exception $e) {
+            return [
+                'installed' => false,
+                'current_version' => null,
+                'latest_version' => null,
+                'is_up_to_date' => null,
+            ];
+        }
+    }
+
     protected function getPhpInfo(): array
     {
         return [
@@ -337,12 +416,14 @@ class SystemHealthWidget extends Widget
         Cache::forget('health_ytdlp_data');
         Cache::forget('health_ffmpeg_data');
         Cache::forget('health_deno_data');
+        Cache::forget('health_gallerydl_data');
 
         // Reset all data to trigger reload
         $this->appData = null;
         $this->ytdlpData = null;
         $this->ffmpegData = null;
         $this->denoData = null;
+        $this->galleryDlData = null;
 
         // Reload fast data immediately
         $this->phpData = $this->getPhpInfo();

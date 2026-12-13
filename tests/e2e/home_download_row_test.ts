@@ -33,7 +33,7 @@ Deno.test('Home download row', async (t) => {
                             await page.goto(`${BASE_URL}/admin/home`);
 
                             const url = page.getByPlaceholder(
-                                'Enter video URL',
+                                'Enter video or gallery URL',
                             );
                             const gear = page.getByRole('button', {
                                 name:
@@ -77,7 +77,9 @@ Deno.test('Home download row', async (t) => {
                             ignoreHTTPSErrors: true,
                         });
                         await page.goto(`${BASE_URL}/admin/home`);
-                        const url = page.getByPlaceholder('Enter video URL');
+                        const url = page.getByPlaceholder(
+                            'Enter video or gallery URL',
+                        );
 
                         await url.fill('not a url');
                         await url.press('Enter');

@@ -7,6 +7,7 @@ use App\Services\ThumbnailService;
 use App\Services\UpdaterService;
 use App\Settings\MaintenanceSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -182,6 +183,39 @@ describe('Settings Page - Run Actions', function () {
             ->call('runLogRotation');
 
         $component->assertSuccessful();
+    });
+
+    it('saves the gallery-dl update schedule', function () {
+        Livewire::test(Settings::class)
+            ->set('data.gallerydl_schedule_time', '04:15')
+            ->set('data.gallerydl_day_Tue', true)
+            ->set('data.gallerydl_day_Sat', true)
+            ->call('saveGalleryDlSchedule')
+            ->assertNotified('gallery-dl schedule saved');
+
+        $settings = app(MaintenanceSettings::class);
+        expect($settings->gallerydl_schedule_time)->toBe('04:15')
+            ->and($settings->gallerydl_schedule_days)->toBe(['Tue', 'Sat']);
+
+        Livewire::test(Settings::class)
+            ->assertSet('data.gallerydl_schedule_time', '04:15')
+            ->assertSet('data.gallerydl_day_Tue', true)
+            ->assertSet('data.gallerydl_day_Mon', false)
+            ->assertSeeHtml('wire:click="saveGalleryDlSchedule"')
+            ->assertSeeHtml('wire:click="runGalleryDlUpdate"');
+    });
+
+    it('can run a gallery-dl update', function () {
+        $this->mock(UpdaterService::class)
+            ->shouldReceive('checkAndUpdateGalleryDl')
+            ->once()
+            ->andReturn(true);
+
+        Livewire::test(Settings::class)
+            ->call('runGalleryDlUpdate')
+            ->assertNotified('gallery-dl is up to date');
+
+        expect(Cache::get('last_gallerydl_update'))->not->toBeNull();
     });
 
     it('can run ytdlp update', function () {

@@ -101,6 +101,20 @@ describe('ProcessDownloadJob', function () {
                 ->and($direct.'/video.mp4.part')->toBeFile();
         });
 
+        it('cleans up stale gallery-dl temp directories', function () {
+            $abandoned = downloadTempDirectory('gallerydl_abandoned', config('mgd.timeouts.stale_temp') + 60);
+            mkdir($abandoned.'/ytdl_0004');
+            file_put_contents($abandoned.'/ytdl_0004/video.mp4', 'x');
+            file_put_contents($abandoned.'/.mgd-gallery-dl.json', '{}');
+            touch($abandoned, time() - config('mgd.timeouts.stale_temp') - 60);
+            $running = downloadTempDirectory('gallerydl_running', 3600);
+
+            ($this->cleanup)();
+
+            expect($abandoned)->not->toBeDirectory()
+                ->and($running)->toBeDirectory();
+        });
+
         it('removes a temp directory that no running job can still own', function () {
             $abandoned = downloadTempDirectory('ytdlp_abandoned', config('mgd.timeouts.stale_temp') + 60);
 

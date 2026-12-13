@@ -116,6 +116,8 @@ describe('MediaActivityChart', function () {
         expect($data['datasets'][0])->toHaveKey('data');
         expect($data['datasets'][0])->toHaveKey('borderColor');
         expect($data['datasets'][0])->toHaveKey('backgroundColor');
-        expect($data['datasets'][0]['label'])->toBe('Videos Added');
+        // Images and album items count too, so the chart says "items".
+        expect($data['datasets'][0]['label'])->toBe('Items Added')
+            ->and($widget->getHeading())->toBe('Items Added (Last 30 Days)');
     });
 });

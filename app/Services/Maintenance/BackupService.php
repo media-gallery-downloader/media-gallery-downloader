@@ -3,6 +3,7 @@
 namespace App\Services\Maintenance;
 
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\Album;
 use App\Models\Media;
 use App\Services\ThumbnailService;
 use App\Settings\MaintenanceSettings;
@@ -235,12 +236,18 @@ class BackupService extends BaseMaintenanceService
             $backupDb = new \PDO('sqlite:'.$tempDbPath);
             $backupDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 
+            // Albums first, so their items can be linked as they come in.
+            // A backup from before albums has no albums table and no
+            // album_id column, and restores as it always did.
+            $albumIds = $this->restoreAlbums($backupDb);
+
             // Get all media records from backup
             $stmt = $backupDb->query('SELECT * FROM media');
             $backupRecords = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
             foreach ($backupRecords as $record) {
-                $result = $this->processBackupRecord($record);
+                $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
+                $result = $this->processBackupRecord($record, $albumId);
                 $imported += $result['imported'];
                 $skipped += $result['skipped'];
                 $queued += $result['queued'];
@@ -276,9 +283,88 @@ class BackupService extends BaseMaintenanceService
     }
 
     /**
-     * Process a single backup record for import
+     * Restore a backup's albums: an album already here (same site key, or
+     * same post URL for one without a key) is reused, any other is created with its title, source, site key, expected
+     * item count and tags.
+     *
+     * @return array<int, int> the backup's album IDs mapped to this database's
      */
-    protected function processBackupRecord(array $record): array
+    protected function restoreAlbums(\PDO $backupDb): array
+    {
+        if (! $this->backupHasTable($backupDb, 'albums')) {
+            return [];
+        }
+
+        $albumIds = [];
+        foreach ($backupDb->query('SELECT * FROM albums')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $siteKey = ($row['site_key'] ?? null) ?: null;
+            $expected = (int) ($row['expected_count'] ?? 0);
+            $album = Album::findForPost($siteKey, (string) ($row['source'] ?? ''));
+
+            if ($album !== null) {
+                if ($expected > $album->expected_count) {
+                    $album->update(['expected_count' => $expected]);
+                }
+            } else {
+                $album = Album::create([
+                    'title' => ($row['title'] ?? null) ?: 'Album',
+                    'source' => (string) ($row['source'] ?? ''),
+                    'site_key' => $siteKey,
+                    'expected_count' => $expected,
+                ]);
+
+                $tags = $this->backupTagNames($backupDb, Album::class, (int) $row['id']);
+                if ($tags !== []) {
+                    $album->attachTags($tags);
+                }
+            }
+
+            $albumIds[(int) $row['id']] = $album->id;
+        }
+
+        return $albumIds;
+    }
+
+    /**
+     * Tag names a backup gives one model (spatie/laravel-tags stores each
+     * name as JSON keyed by locale).
+     *
+     * @return list<string>
+     */
+    private function backupTagNames(\PDO $backupDb, string $type, int $id): array
+    {
+        if (! $this->backupHasTable($backupDb, 'tags') || ! $this->backupHasTable($backupDb, 'taggables')) {
+            return [];
+        }
+
+        $stmt = $backupDb->prepare('SELECT tags.name FROM tags JOIN taggables ON taggables.tag_id = tags.id WHERE taggables.taggable_type = ? AND taggables.taggable_id = ?');
+        $stmt->execute([$type, $id]);
+
+        $names = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $name) {
+            $decoded = json_decode((string) $name, true);
+            $name = is_array($decoded) ? ($decoded[app()->getLocale()] ?? reset($decoded)) : $name;
+            if (is_string($name) && $name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    private function backupHasTable(\PDO $backupDb, string $table): bool
+    {
+        $stmt = $backupDb->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $stmt->execute([$table]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Process a single backup record for import; $albumId links it to its
+     * restored album, at its backed-up position.
+     */
+    protected function processBackupRecord(array $record, ?int $albumId = null): array
     {
         $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
 
@@ -315,6 +401,8 @@ class BackupService extends BaseMaintenanceService
             'url' => $record['url'] ?? null,
             'source' => $record['source'],
             'thumbnail_path' => null,
+            'album_id' => $albumId,
+            'position' => $albumId !== null && isset($record['position']) ? (int) $record['position'] : null,
             'created_at' => $record['created_at'] ?? now(),
             'updated_at' => $record['updated_at'] ?? now(),
         ]);

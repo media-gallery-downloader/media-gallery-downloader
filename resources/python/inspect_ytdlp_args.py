@@ -22,10 +22,14 @@ Exactly one JSON object is written to stdout. On success (exit status 0):
                          yt-dlp's default, sorted
    "positional": [...],  non-option arguments (yt-dlp would treat them as URLs)
    "aliases": [...],     option strings defined or redefined by --alias
-   "used": [...]}        {"token", "option", "dest"} for each option yt-dlp
+   "used": [...],        {"token", "option", "dest"} for each option yt-dlp
                          processed that changed a destination: the argument
                          as given, the option it was read as, and its
                          destination
+   "network": {...}}     the values of the network options mgd also hands
+                         to gallery-dl, null unless changed: "proxy" (str),
+                         "source_address" (str; -4 is "0.0.0.0", -6 is
+                         "::") and "ratelimit" (bytes per second, int)
 
 On failure: {"ok": false, "error_type": ..., "error": "..."}, where error_type
 is "invalid_arguments" (yt-dlp rejects the arguments; exit status 2),
@@ -151,6 +155,24 @@ def differs(baseline, values, dest):
         return True
 
 
+def network_values(values, changed):
+    """The network options gallery-dl gets too, as yt-dlp would use them."""
+    from yt_dlp.utils import parse_bytes
+
+    def value(dest):
+        return values.get(dest) if dest in changed else None
+
+    ratelimit = value('ratelimit')
+    if isinstance(ratelimit, str):
+        ratelimit = parse_bytes(ratelimit)
+
+    return {
+        'proxy': value('proxy'),
+        'source_address': value('source_address'),
+        'ratelimit': int(ratelimit) if ratelimit is not None else None,
+    }
+
+
 def parse_error_message(error):
     # yt-dlp's message is "<usage>\n\n<prog>: error: <problem>"
     return str(error).strip().rsplit(': error: ', 1)[-1].strip()
@@ -188,6 +210,11 @@ def inspect(argv):
 
     changed = sorted(dest for dest in set(baseline) | set(values) if differs(baseline, values, dest))
 
+    try:
+        network = network_values(values, changed)
+    except Exception as error:
+        return failure('internal', f'{type(error).__name__}: {error}')
+
     return {
         'ok': True,
         'version': version,
@@ -195,6 +222,7 @@ def inspect(argv):
         'positional': positional,
         'aliases': aliases,
         'used': [entry for entry in used if entry['dest'] in changed],
+        'network': network,
     }, EXIT_OK
 
 

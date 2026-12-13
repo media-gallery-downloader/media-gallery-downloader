@@ -2,6 +2,7 @@
 
 namespace App\Services\Maintenance;
 
+use App\Models\Album;
 use App\Models\Media;
 use App\Settings\MaintenanceSettings;
 use Illuminate\Support\Facades\Cache;
@@ -20,7 +21,9 @@ class CleanupService extends BaseMaintenanceService
      */
     public function removeDuplicates(): int
     {
-        $duplicates = Media::select('name', 'size')
+        // Album items are never duplicates: an album keeps every one of its
+        // items, and two albums may share an item's name and size.
+        $duplicates = Media::standalone()->select('name', 'size')
             ->groupBy('name', 'size')
             ->havingRaw('COUNT(*) > 1')
             ->get();
@@ -28,7 +31,7 @@ class CleanupService extends BaseMaintenanceService
         $deletedCount = 0;
 
         foreach ($duplicates as $duplicate) {
-            $records = Media::where('name', $duplicate->name)
+            $records = Media::standalone()->where('name', $duplicate->name)
                 ->where('size', $duplicate->size)
                 ->orderBy('created_at', 'asc')
                 ->orderBy('id', 'asc')
@@ -158,11 +161,22 @@ class CleanupService extends BaseMaintenanceService
         $cutoffDate = now()->subDays($daysOld);
         $deletedCount = 0;
 
-        $oldMedia = Media::where('created_at', '<', $cutoffDate)->get();
+        $oldMedia = Media::whereNull('album_id')->where('created_at', '<', $cutoffDate)->get();
 
         foreach ($oldMedia as $media) {
             $media->delete();
             $deletedCount++;
+        }
+
+        // An album goes as a whole, and only once every item in it is old:
+        // deleting old items one by one would leave albums half empty.
+        $oldAlbums = Album::whereHas('items')
+            ->whereDoesntHave('items', fn ($query) => $query->where('created_at', '>=', $cutoffDate))
+            ->get();
+
+        foreach ($oldAlbums as $album) {
+            $deletedCount += $album->items()->count();
+            $album->delete();
         }
 
         Log::info("Cleaned up {$deletedCount} files older than {$daysOld} days");

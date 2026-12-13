@@ -48,18 +48,56 @@ describe('ThumbnailService', function () {
             expect($result)->toBeNull();
         });
 
-        it('handles image/png mime type returns null', function () {
+        it('returns null for a missing png', function () {
             $service = new ThumbnailService;
             $result = $service->generateThumbnail('media/test.png', 'image/png');
 
             expect($result)->toBeNull();
         });
 
-        it('handles image/jpeg mime type returns null', function () {
+        it('returns null for a missing jpeg', function () {
             $service = new ThumbnailService;
             $result = $service->generateThumbnail('media/test.jpg', 'image/jpeg');
 
             expect($result)->toBeNull();
+        });
+
+        it('makes a 400x400 thumbnail for a jpeg', function () {
+            $image = imagecreatetruecolor(800, 200);
+            ob_start();
+            imagejpeg($image);
+            Storage::disk('public')->put('media/wide photo-1.jpg', ob_get_clean());
+            imagedestroy($image);
+
+            $result = (new ThumbnailService)->generateThumbnail('media/wide photo-1.jpg', 'image/jpeg');
+
+            expect($result)->toBe('thumbnails/wide photo-1_thumb.jpg')
+                ->and(array_slice(getimagesize(Storage::disk('public')->path($result)), 0, 2))->toBe([400, 400]);
+        });
+
+        it('does not render PostScript named like a jpeg', function () {
+            Storage::disk('public')->put('media/page-1.jpg', "%!PS\nnewpath 0 0 moveto 10 10 lineto stroke showpage\n");
+
+            expect((new ThumbnailService)->generateThumbnail('media/page-1.jpg', 'image/jpeg'))->toBeNull()
+                ->and(Storage::disk('public')->exists('thumbnails/page-1_thumb.jpg'))->toBeFalse();
+        });
+
+        it('does not render an SVG named like a jpeg', function () {
+            Storage::disk('public')->put('media/drawing-1.jpg', '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
+
+            expect((new ThumbnailService)->generateThumbnail('media/drawing-1.jpg', 'image/jpeg'))->toBeNull()
+                ->and(Storage::disk('public')->exists('thumbnails/drawing-1_thumb.jpg'))->toBeFalse();
+        });
+
+        it('makes a thumbnail for a png named like a jpeg', function () {
+            $image = imagecreatetruecolor(50, 50);
+            ob_start();
+            imagepng($image);
+            Storage::disk('public')->put('media/really png-1.jpg', ob_get_clean());
+            imagedestroy($image);
+
+            expect((new ThumbnailService)->generateThumbnail('media/really png-1.jpg', 'image/jpeg'))
+                ->toBe('thumbnails/really png-1_thumb.jpg');
         });
     });
 

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Album;
 use App\Models\Media;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -26,6 +27,13 @@ describe('Media Model', function () {
         expect($media->name)->toBe('Test Video');
         expect($media->mime_type)->toBe('video/mp4');
         expect($media->size)->toBe(1024000);
+    });
+
+    it('cuts a name longer than its column to 255 characters', function () {
+        $media = new Media(['name' => str_repeat('é', 300)]);
+
+        expect(mb_strlen($media->name))->toBe(255)
+            ->and($media->name)->toEndWith('…');
     });
 
     it('returns null thumbnail url when no thumbnail', function () {
@@ -71,12 +79,28 @@ describe('Media Model', function () {
         expect($media->needsThumbnail())->toBeTrue();
     });
 
-    it('does not need thumbnail for static images', function () {
+    it('needs a thumbnail for images', function () {
         $media = new Media(['mime_type' => 'image/jpeg']);
-        expect($media->needsThumbnail())->toBeFalse();
+        expect($media->needsThumbnail())->toBeTrue();
 
         $media = new Media(['mime_type' => 'image/png']);
+        expect($media->needsThumbnail())->toBeTrue();
+
+        $media = new Media(['mime_type' => 'image/webp']);
+        expect($media->needsThumbnail())->toBeTrue();
+    });
+
+    it('does not need a thumbnail for other files', function () {
+        $media = new Media(['mime_type' => 'application/zip']);
         expect($media->needsThumbnail())->toBeFalse();
+    });
+
+    it('scopes standalone media', function () {
+        $album = Album::factory()->create();
+        Media::factory()->create(['album_id' => $album->id, 'position' => 1]);
+        Media::factory()->create();
+
+        expect(Media::standalone()->count())->toBe(1);
     });
 
     it('deletes files when model is deleted', function () {

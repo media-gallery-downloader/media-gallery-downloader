@@ -1,0 +1,65 @@
+[
+  [
+    2,
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "id": "mix0001",
+      "title": "Mixed post",
+      "subreddit": "pics",
+      "num": 0
+    }
+  ],
+  [
+    3,
+    "https://i.redd.it/mixed1.jpg",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "jpg",
+      "id": "mix0001",
+      "title": "Mixed post",
+      "subreddit": "pics",
+      "num": 1
+    }
+  ],
+  [
+    3,
+    "https://i.redd.it/mixed2.jpg",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "jpg",
+      "id": "mix0001",
+      "title": "Mixed post",
+      "subreddit": "pics",
+      "num": 2
+    }
+  ],
+  [
+    3,
+    "https://i.redd.it/mixed3.jpg",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "jpg",
+      "id": "mix0001",
+      "title": "Mixed post",
+      "subreddit": "pics",
+      "num": 3
+    }
+  ],
+  [
+    3,
+    "ytdl:https://v.redd.it/abc/DASHPlaylist.mpd",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "extension": "mp4",
+      "id": "mix0001",
+      "title": "Mixed post",
+      "subreddit": "pics",
+      "num": 4
+    }
+  ]
+]

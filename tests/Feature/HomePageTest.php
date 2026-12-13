@@ -216,7 +216,7 @@ describe('Home Page', function () {
             ->and($uploadPos)->not->toBeFalse()
             ->and($downloadPos)->toBeLessThan($uploadPos)
             // Download mode shows the URL field by default…
-            ->and($html)->toContain('Enter video URL');
+            ->and($html)->toContain('Enter video or gallery URL');
     });
 
     it('switches the intake bar to Upload mode', function () {
@@ -224,7 +224,7 @@ describe('Home Page', function () {
 
         // …and Upload mode swaps in the file dropzone.
         expect($html)->toContain('file-upload')
-            ->and($html)->not->toContain('Enter video URL');
+            ->and($html)->not->toContain('Enter video or gallery URL');
     });
 
     it('has search property', function () {

@@ -2,6 +2,7 @@
 
 use App\Models\Site;
 use App\Services\Download\YtDlpArguments;
+use App\Services\GalleryDl\GalleryDl;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -112,4 +113,55 @@ function useTemporaryBackupsDirectory(): string
 function makeSite(string $name, array $domains, array $attributes = []): Site
 {
     return Site::create(['name' => $name, 'domains' => $domains, ...$attributes]);
+}
+
+/**
+ * A gallery-dl JSON dump from tests/Fixtures/gallery-dl.
+ */
+function galleryDlFixture(string $name): string
+{
+    return (string) file_get_contents(base_path("tests/Fixtures/gallery-dl/{$name}.json"));
+}
+
+/**
+ * Bind a GalleryDl whose processes are faked: each run prints the next entry
+ * of $runs (['stdout' => ..., 'stderr' => ..., 'exit' => ...], all optional;
+ * the last entry repeats) through a PHP one-liner instead of gallery-dl.
+ *
+ * Returns the commands gallery-dl would have been run with; $runConfigs, when
+ * given, collects the decoded config each run was handed last.
+ *
+ * @param  list<array{stdout?: string, stderr?: string, exit?: int}>  $runs
+ * @param  ArrayObject<int, mixed>|null  $runConfigs
+ * @return ArrayObject<int, list<string>>
+ */
+function fakeGalleryDlProcesses(array $runs, ?ArrayObject $runConfigs = null): ArrayObject
+{
+    $commands = new ArrayObject;
+
+    app()->instance(GalleryDl::class, new GalleryDl(
+        function (array $command) use ($commands, $runs, $runConfigs): Process {
+            $run = $runs[min(count($commands), count($runs) - 1)];
+            $commands[] = $command;
+
+            // A download's per-run config is deleted once gallery-dl exits, so
+            // keep a decoded copy of the last --config file as it was handed over.
+            if ($runConfigs !== null) {
+                $configs = array_keys($command, '--config', true);
+                $runConfigs[] = json_decode((string) file_get_contents($command[end($configs) + 1]), true);
+            }
+
+            return new Process(
+                [PHP_BINARY, '-r', 'fwrite(STDOUT, (string) getenv("FAKE_STDOUT")); fwrite(STDERR, (string) getenv("FAKE_STDERR")); exit((int) getenv("FAKE_EXIT"));'],
+                null,
+                [
+                    'FAKE_STDOUT' => $run['stdout'] ?? '',
+                    'FAKE_STDERR' => $run['stderr'] ?? '',
+                    'FAKE_EXIT' => (string) ($run['exit'] ?? 0),
+                ],
+            );
+        }
+    ));
+
+    return $commands;
 }

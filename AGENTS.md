@@ -30,6 +30,12 @@ on this repository. This is the single source of truth; tool-specific files
 - Bumping `YTDLP_VERSION` means reviewing yt-dlp's new option destinations and
   regenerating `resources/python/ytdlp_known_destinations.json`; see "When
   yt-dlp Changes" in `docs/DEVELOPMENT.md`.
+- Bumping `GALLERYDL_VERSION` also needs `GALLERYDL_SHA256` (see "Bundled
+  Tool Versions" in `docs/DEVELOPMENT.md`). A new gallery-dl can change its
+  JSON message format: compare a real `--dump-json` listing with
+  `tests/Fixtures/gallery-dl/` and re-run `tests/Unit/GalleryDlPostTest.php`
+  and `tests/Unit/GalleryDlTest.php` (its expression test runs the installed
+  wheel).
 - `resources/views/vendor/` holds published package views that override the
   installed ones and go stale. If a Filament component misbehaves after an
   update, compare them with `vendor/filament/*/resources/views/` first.

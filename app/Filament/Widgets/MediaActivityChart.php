@@ -8,7 +8,7 @@ use Filament\Widgets\ChartWidget;
 
 class MediaActivityChart extends ChartWidget
 {
-    protected static ?string $heading = 'Videos Added (Last 30 Days)';
+    protected static ?string $heading = 'Items Added (Last 30 Days)';
 
     protected static ?int $sort = 3;
 
@@ -38,7 +38,7 @@ class MediaActivityChart extends ChartWidget
         return [
             'datasets' => [
                 [
-                    'label' => 'Videos Added',
+                    'label' => 'Items Added',
                     'data' => $data->pluck('count')->toArray(),
                     'borderColor' => 'rgb(59, 130, 246)',
                     'backgroundColor' => 'rgba(59, 130, 246, 0.1)',
