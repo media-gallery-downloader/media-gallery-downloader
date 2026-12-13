@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AlbumController;
 use App\Http\Controllers\Api\MediaController;
 use App\Models\Media;
 use Illuminate\Support\Facades\DB;
@@ -57,6 +58,11 @@ Route::get('/login', function () {
 // network/reverse-proxy auth layer for protection.
 Route::delete('/api/media/{media}', [MediaController::class, 'destroy'])
     ->middleware(['web']);
+Route::delete('/api/albums/{album}', [AlbumController::class, 'destroy'])
+    ->middleware(['web']);
+Route::get('/api/albums/{album}', [AlbumController::class, 'show'])
+    ->middleware(['web'])
+    ->name('api.albums.show');
 
 // API endpoint for smart refresh - returns media count and latest update timestamp
 Route::get('/api/media/stats', function () {

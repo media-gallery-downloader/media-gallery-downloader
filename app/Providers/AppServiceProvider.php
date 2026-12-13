@@ -7,6 +7,7 @@ use App\Policies\MediaPolicy;
 use App\Services\DownloadService;
 use App\Services\UpdaterService;
 use App\Services\UploadService;
+use App\Support\Deadline;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
@@ -19,6 +20,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // A download job's deadline; none outside one (see Deadline).
+        $this->app->scoped(Deadline::class, fn () => Deadline::none());
+
         $this->app->singleton(DownloadService::class, function ($app) {
             return new DownloadService;
         });

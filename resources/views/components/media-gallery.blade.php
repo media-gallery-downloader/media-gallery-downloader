@@ -31,49 +31,11 @@ $tagToggleUrl = function (string $name) use ($baseParams, $tags) {
     return '?' . http_build_query($next ? $baseParams + ['tags' => $next] : $baseParams);
 };
 
-// Build the query based on sort parameter
-$query = \App\Models\Media::query();
-
-// Apply tag filter (match all selected tags)
-if (! empty($tags)) {
-    $query->withAllTags($tags);
-}
-
-// Apply search filter
-if (!empty($search)) {
-    $query->where(function($q) use ($search) {
-        $q->where('name', 'like', '%' . $search . '%')
-          ->orWhere('file_name', 'like', '%' . $search . '%');
-    });
-}
-
-switch($sort) {
-case 'newest':
-$query->latest();
-break;
-case 'oldest':
-$query->oldest();
-break;
-case 'name_asc':
-$query->orderBy('name', 'asc');
-break;
-case 'name_desc':
-$query->orderBy('name', 'desc');
-break;
-case 'size_asc':
-$query->orderBy('size', 'asc');
-break;
-case 'size_desc':
-$query->orderBy('size', 'desc');
-break;
-default:
-$query->latest();
-}
-
-// Pass the page explicitly (4th arg) instead of letting the paginator read it
-// from the request — during a Livewire update the request has no ?page, which is
-// what made the gallery snap back to page 1 when the edit modal opened.
-$media = $query->paginate($perPage, ['*'], 'page', $page);
+// Standalone media and albums, as one list. The page is passed explicitly
+// instead of read from the request — during a Livewire update the request has
+// no ?page, which is what made the gallery snap back to page 1 when the edit
+// modal opened.
+$media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $search, $tags, $page);
 @endphp
 
 <div class="space-y-4 pt-0 pb-2 px-2 container mx-auto">
@@ -109,6 +71,16 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
         }
         @media (min-width: 1024px) {
             .mgd-gallery-grid { grid-template-columns: repeat(5, 1fr); }
+        }
+        /* Album item counts, top right (under the title bar from sm up) */
+        .mgd-album-badge {
+            position: absolute; top: 0.375rem; right: 0.375rem; z-index: 16;
+            padding: 0.125rem 0.375rem; border-radius: 0.375rem;
+            background: rgba(0, 0, 0, 0.75); color: #fff;
+            font-size: 0.75rem; line-height: 1rem; white-space: nowrap;
+        }
+        @media (min-width: 640px) {
+            .mgd-album-badge { top: 1.875rem; }
         }
     </style>
     <!-- Controls Section -->
@@ -180,18 +152,33 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
     <div class="w-full">
         <div class="mgd-gallery-grid">
             @forelse($media as $item)
+            @php
+                // An album is one tile: its cover, its counts, and a viewer
+                // that steps through its items.
+                $isAlbum = $item instanceof \App\Models\Album;
+                $title = $isAlbum ? $item->title : $item->name;
+                if ($isAlbum) {
+                    $cover = $item->cover();
+                    $coverSrc = $cover?->thumbnail_url ?: ($cover?->isImage() ? $cover->url : null);
+                    $badge = '▣ '.($item->isPartial() ? $item->itemCount().'/'.$item->expected_count : $item->itemCount())
+                        .($item->videoCount() > 0 ? ' ▶ '.$item->videoCount() : '');
+                    // The viewer fetches the items (GET /api/albums/{id}) when
+                    // it opens: a tile carries no item list of its own.
+                    $preview = ['album' => $item->id, 'title' => $item->title, 'count' => $item->itemCount(), 'index' => 0];
+                } else {
+                    $preview = ['url' => $item->url, 'name' => $item->name, 'type' => $item->mime_type];
+                }
+            @endphp
             <div
-                wire:key="media-{{ $item->id }}-{{ $item->updated_at->timestamp }}"
+                wire:key="{{ $isAlbum ? 'album-'.$item->id.'-'.$item->itemCount() : 'media-'.$item->id }}-{{ $item->updated_at->timestamp }}"
                 class="relative cursor-pointer overflow-hidden rounded-lg shadow bg-white dark:bg-gray-800"
-                data-media-url="/admin/view/{{ $item->id }}"
+                {{-- A middle click opens the item's page; an album's opens
+                     its first item, which steps through the album. --}}
+                @if($viewerId = $isAlbum ? $item->cover()?->id : $item->id) data-media-url="/admin/view/{{ $viewerId }}" @endif
                 x-data="{ cardMenuOpen: false, overCard: false, overPopup: false }"
                 @mouseenter="overCard = true"
                 @mouseleave="overCard = false; setTimeout(() => { if (!overCard && !overPopup) cardMenuOpen = false }, 50)"
-                x-on:click="$dispatch('open-media-preview', {
-                    url: '{{ $item->url }}',
-                    name: {{ Js::from($item->name) }},
-                    type: '{{ $item->mime_type }}'
-                })">
+                x-on:click="$dispatch('open-media-preview', {{ Js::from($preview) }})">
                 <!-- Media region: 16:9 feed tile on phones, square from sm up.
                      Title overlay + content are absolutely positioned within it;
                      the date/buttons bar lives AFTER it (caption on phones,
@@ -215,14 +202,43 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                             x-ref="titleText"
                             class="text-xs text-white whitespace-nowrap transition-all duration-1000 ease-in-out"
                             :class="{ 'hover:translate-x-[max(calc(60%-100%),calc(-100%+60px))]': shouldScroll }"
-                            title="{{ $item->name }}">
-                            {{ $item->name }}
+                            title="{{ $title }}">
+                            {{ $title }}
                         </span>
                     </div>
                 </div>
-                <!-- Content container inside your gallery grid item -->
-                <div class="absolute inset-0 bg-gray-200 dark:bg-gray-700">
-                    @if(Str::contains($item->mime_type, 'video'))
+                <!-- Content container inside your gallery grid item. It is a
+                     link for hover-zoom browser extensions: to the full-size
+                     file, or to an album's item list, so they show the
+                     original rather than enlarge the thumbnail. A click opens
+                     the viewer instead (the card's handler), and a middle
+                     click the item's page (the script below; for an album,
+                     its first item's page). -->
+                <a href="{{ $isAlbum ? route('api.albums.show', $item) : $item->url }}"
+                    class="absolute inset-0 block bg-gray-200 dark:bg-gray-700"
+                    x-on:click.prevent
+                    x-on:auxclick.prevent>
+                    @if($isAlbum)
+                    <!-- Album: the cover (a video item shows its thumbnail) and the item counts -->
+                    <div class="absolute inset-0">
+                        @if($coverSrc)
+                        <img
+                            src="{{ $coverSrc }}"
+                            alt="{{ $item->title }}"
+                            class="w-full h-full object-cover"
+                            loading="lazy">
+                        @endif
+                        @if($cover?->isVideo())
+                        <div class="absolute inset-0 flex items-center justify-center bg-black bg-opacity-30">
+                            <svg class="w-6 h-6 text-white opacity-70" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path>
+                            </svg>
+                        </div>
+                        @endif
+                        <span class="mgd-album-badge" title="Album: {{ $item->itemCount() }} of {{ max($item->expected_count, $item->itemCount()) }} items saved">{{ $badge }}</span>
+                    </div>
+
+                    @elseif(Str::contains($item->mime_type, 'video'))
                     <!-- Video thumbnail with hover-to-play -->
                     <div class="absolute inset-0"
                         x-data="{
@@ -320,7 +336,7 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                         <!-- Animated GIF on hover -->
                         <img
                             src="{{ $item->url }}"
-                            alt="{{ $item->file_name }}"
+                            alt="{{ $item->name }}"
                             class="w-full h-full object-cover"
                             x-show="isHovering"
                             loading="lazy">
@@ -333,10 +349,10 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                             </svg>
                         </div>
                         @else
-                        <!-- Regular static image -->
+                        <!-- Regular static image (its thumbnail, once made) -->
                         <img
-                            src="{{ $item->url }}"
-                            alt="{{ $item->file_name }}"
+                            src="{{ $item->thumbnail_url ?: $item->url }}"
+                            alt="{{ $item->name }}"
                             class="w-full h-full object-cover"
                             loading="lazy">
                         @endif
@@ -403,21 +419,21 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                         </span>
                     </div>
                     @endif
-                </div>
+                </a>
                 </div>
 
                 <!-- Caption bar: static under the thumbnail on phones; the
                      translucent bottom overlay from sm up (the original look). -->
                 <div class="mgd-card-caption">
-                    <div class="mgd-caption-title text-sm font-medium text-gray-900 dark:text-white truncate mb-1" title="{{ $item->name }}">{{ $item->name }}</div>
+                    <div class="mgd-caption-title text-sm font-medium text-gray-900 dark:text-white truncate mb-1" title="{{ $title }}">{{ $title }}</div>
                     <div class="flex justify-between items-center">
                         <span class="text-xs text-gray-500 dark:text-gray-400 truncate mgd-caption-date">{{ $item->created_at->toDayDateTimeString() }}</span>
                         <div class="flex space-x-1">
                             <button
                                 type="button"
-                                wire:click.stop="mountAction('editMediaInfo', { id: {{ $item->id }} })"
+                                wire:click.stop="mountAction('{{ $isAlbum ? 'editAlbumInfo' : 'editMediaInfo' }}', { id: {{ $item->id }} })"
                                 @click.stop
-                                title="Edit title, source & tags"
+                                title="{{ $isAlbum ? 'Edit album title, source & tags' : 'Edit title, source & tags' }}"
                                 class="text-blue-400 hover:text-blue-300">
                                 <x-heroicon-m-information-circle class="w-5 h-5" />
                             </button>
@@ -453,6 +469,7 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                                         class="fixed w-36 rounded-md shadow-lg z-[9999]"
                                         :style="'top: ' + menuPosition.top + 'px; left: ' + menuPosition.left + 'px; transform: translateY(-100%); background-color: #2d2d2d; border: 1px solid #000000;'">
                                         <div class="py-1">
+                                            @unless($isAlbum)
                                             <button
                                                 type="button"
                                                 @click.stop.prevent="
@@ -472,11 +489,13 @@ $media = $query->paginate($perPage, ['*'], 'page', $page);
                                                 <x-heroicon-m-arrow-down-tray class="w-4 h-4" />
                                                 Download
                                             </button>
+                                            @endunless
                                             <button
                                                 type="button"
                                                 @click.prevent="cardMenuOpen = false; $dispatch('open-delete-modal', {
                                                     id: {{ $item->id }},
-                                                    name: {{ Js::from($item->name) }}
+                                                    name: {{ Js::from($title) }},
+                                                    kind: '{{ $isAlbum ? 'album' : 'media' }}'
                                                 })"
                                                 class="flex items-center gap-2 w-full px-3 py-2 text-sm focus:outline-none"
                                                 style="color: #f87171;"

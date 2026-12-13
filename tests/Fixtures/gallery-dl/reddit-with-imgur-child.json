@@ -1,0 +1,77 @@
+[
+  [
+    2,
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "id": "par0001",
+      "title": "Look at these",
+      "subreddit": "pics",
+      "num": 0
+    }
+  ],
+  [
+    2,
+    {
+      "category": "imgur",
+      "subcategory": "album",
+      "id": "chi0001",
+      "title": "",
+      "num": 1,
+      "count": 2,
+      "extension": "jpg",
+      "album": {
+        "id": "Xy12345",
+        "title": "Linked album"
+      }
+    }
+  ],
+  [
+    3,
+    "https://i.imgur.com/chi0001.jpg",
+    {
+      "category": "imgur",
+      "subcategory": "album",
+      "extension": "jpg",
+      "id": "chi0001",
+      "num": 1,
+      "count": 2,
+      "album": {
+        "id": "Xy12345",
+        "title": "Linked album"
+      }
+    }
+  ],
+  [
+    2,
+    {
+      "category": "imgur",
+      "subcategory": "album",
+      "id": "chi0002",
+      "title": "",
+      "num": 2,
+      "count": 2,
+      "extension": "jpg",
+      "album": {
+        "id": "Xy12345",
+        "title": "Linked album"
+      }
+    }
+  ],
+  [
+    3,
+    "https://i.imgur.com/chi0002.jpg",
+    {
+      "category": "imgur",
+      "subcategory": "album",
+      "extension": "jpg",
+      "id": "chi0002",
+      "num": 2,
+      "count": 2,
+      "album": {
+        "id": "Xy12345",
+        "title": "Linked album"
+      }
+    }
+  ]
+]

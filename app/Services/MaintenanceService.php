@@ -107,6 +107,11 @@ class MaintenanceService
         return $this->mediaMaintenanceService->updateDeno();
     }
 
+    public function updateGalleryDl(): bool
+    {
+        return $this->mediaMaintenanceService->updateGalleryDl();
+    }
+
     public function regenerateThumbnails(): array
     {
         return $this->mediaMaintenanceService->regenerateThumbnails();

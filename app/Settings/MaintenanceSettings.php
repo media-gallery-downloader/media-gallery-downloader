@@ -19,6 +19,11 @@ class MaintenanceSettings extends Settings
 
     public ?string $deno_schedule_time;
 
+    // gallery-dl Update Schedule
+    public array $gallerydl_schedule_days;
+
+    public ?string $gallerydl_schedule_time;
+
     // Duplicate Removal Schedule
     public array $duplicates_schedule_days;
 

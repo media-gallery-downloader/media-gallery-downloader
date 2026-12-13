@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\GalleryDl\GalleryDl;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
@@ -447,5 +448,179 @@ class UpdaterService
         Log::info('Successfully updated yt-dlp');
 
         return true;
+    }
+
+    /**
+     * The newest gallery-dl wheel on PyPI, where gallery-dl publishes its
+     * releases. The image runs gallery-dl from that wheel (see GalleryDl).
+     *
+     * @return array{version: string, url: string, sha256: string}|null
+     */
+    public function galleryDlLatestRelease(): ?array
+    {
+        try {
+            $response = Http::timeout(10)->get('https://pypi.org/pypi/gallery-dl/json');
+        } catch (\Exception $e) {
+            Log::warning('Failed to check for gallery-dl updates: '.$e->getMessage());
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('Failed to check for gallery-dl updates: HTTP '.$response->status());
+
+            return null;
+        }
+
+        $version = $response->json('info.version');
+        foreach ($response->json('urls') ?? [] as $file) {
+            if (($file['packagetype'] ?? null) === 'bdist_wheel'
+                && empty($file['yanked'])
+                && is_string($version) && $version !== ''
+                && ! empty($file['url']) && ! empty($file['digests']['sha256'])) {
+                return ['version' => $version, 'url' => $file['url'], 'sha256' => $file['digests']['sha256']];
+            }
+        }
+
+        Log::warning('Failed to find a gallery-dl wheel in the PyPI response');
+
+        return null;
+    }
+
+    /**
+     * Check for a newer gallery-dl and install it if there is one
+     *
+     * @return bool True if updated or already up-to-date, false if error
+     */
+    public function checkAndUpdateGalleryDl(): bool
+    {
+        try {
+            Log::info('Checking for gallery-dl updates');
+
+            $currentVersion = app(GalleryDl::class)->version();
+            $release = $this->galleryDlLatestRelease();
+            if ($release === null) {
+                return false;
+            }
+
+            if ($currentVersion === null) {
+                Log::warning('gallery-dl not found or not working properly. Attempting to install it.');
+
+                return $this->downloadAndInstallGalleryDl($release);
+            }
+
+            if (version_compare($currentVersion, $release['version'], '>=')) {
+                Log::info("gallery-dl is up to date (version: {$currentVersion})");
+
+                return true;
+            }
+
+            Log::info("Updating gallery-dl from version {$currentVersion} to {$release['version']}");
+
+            return $this->downloadAndInstallGalleryDl($release);
+        } catch (\Exception $e) {
+            Log::error('Error updating gallery-dl: '.$e->getMessage());
+
+            return false;
+        }
+    }
+
+    /**
+     * Download and install the latest gallery-dl wheel. The download is
+     * checked before it replaces anything: its SHA-256 must match the one
+     * PyPI publishes, and the wheel must import under this Python and report
+     * the release's version, so a broken download or a release this image
+     * can't run leaves the working gallery-dl in place.
+     *
+     * @param  array{version: string, url: string, sha256: string}|null  $release
+     */
+    public function downloadAndInstallGalleryDl(?array $release = null): bool
+    {
+        $release ??= $this->galleryDlLatestRelease();
+        if ($release === null) {
+            return false;
+        }
+
+        $tempDir = storage_path('app/temp');
+        if (! is_dir($tempDir)) {
+            mkdir($tempDir, 0755, true);
+        }
+        $tempWheel = $tempDir.'/gallerydl_update_'.uniqid().'.whl';
+
+        try {
+            if (! $this->downloadFile($release['url'], $tempWheel)) {
+                Log::warning('Failed to download gallery-dl '.$release['version']);
+
+                return false;
+            }
+
+            if (! hash_equals(strtolower($release['sha256']), (string) hash_file('sha256', $tempWheel))) {
+                Log::warning('Refusing gallery-dl '.$release['version'].': its SHA-256 does not match the one PyPI publishes');
+
+                return false;
+            }
+
+            $wheelVersion = $this->wheelVersion($tempWheel);
+            if ($wheelVersion !== $release['version']) {
+                Log::warning('Refusing gallery-dl '.$release['version'].': the downloaded wheel '
+                    .($wheelVersion === null ? 'does not run under this Python' : "reports version {$wheelVersion}"));
+
+                return false;
+            }
+
+            // Overwrite the wheel's contents in place (see installBinaryInPlace).
+            if (! $this->installBinaryInPlace($tempWheel, GalleryDl::WHEEL_PATH)) {
+                return false;
+            }
+        } finally {
+            @unlink($tempWheel);
+        }
+
+        $installedVersion = app(GalleryDl::class)->version();
+        if ($installedVersion !== $release['version']) {
+            Log::warning('gallery-dl was installed but verification failed: it reports '.($installedVersion ?? 'nothing'));
+
+            return false;
+        }
+
+        Log::info("Successfully updated gallery-dl to version {$installedVersion}");
+
+        return true;
+    }
+
+    /** Download a URL to a file. */
+    protected function downloadFile(string $url, string $destination): bool
+    {
+        $process = new Process(['curl', '-fsSL', $url, '-o', $destination]);
+        $process->setTimeout(120);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            Log::warning('Download failed: '.$process->getErrorOutput());
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * The version a gallery-dl wheel reports when imported under this
+     * machine's Python (the same way the gallery-dl wrapper runs it), or null
+     * when it doesn't import.
+     */
+    protected function wheelVersion(string $wheelPath): ?string
+    {
+        $process = new Process([
+            'python3', '-I', '-c',
+            'import sys; sys.path.insert(0, sys.argv[1]); import gallery_dl; print(gallery_dl.version.__version__)',
+            $wheelPath,
+        ]);
+        $process->setTimeout(30);
+        $process->run();
+
+        $version = trim($process->getOutput());
+
+        return $process->isSuccessful() && $version !== '' ? $version : null;
     }
 }

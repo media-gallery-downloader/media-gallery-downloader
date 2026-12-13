@@ -27,13 +27,25 @@ class QueueNavIcon extends Component
         $downloadService = app(DownloadService::class);
         $downloadQueue = $downloadService->getQueue();
 
-        // Check for failed downloads and notify
+        // Check for failed and skipped downloads and notify
         foreach ($downloadQueue as $item) {
             if (($item['status'] ?? '') === 'failed') {
                 Notification::make()
                     ->title('Download failed')
                     ->body($item['error'] ?? 'Unknown error')
                     ->danger()
+                    ->send();
+
+                $downloadService->removeFromQueue($item['id']);
+            }
+
+            // A gallery that was already downloaded in full: nothing failed,
+            // but the user should know why no new tile appeared.
+            if (($item['status'] ?? '') === 'skipped') {
+                Notification::make()
+                    ->title('Already downloaded')
+                    ->body($item['error'] ?? null)
+                    ->info()
                     ->send();
 
                 $downloadService->removeFromQueue($item['id']);

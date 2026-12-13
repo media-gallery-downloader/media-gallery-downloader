@@ -5,6 +5,9 @@
     denoHour: '12',
     denoMinute: '00',
     denoPeriod: 'AM',
+    gallerydlHour: '12',
+    gallerydlMinute: '00',
+    gallerydlPeriod: 'AM',
     duplicatesHour: '12',
     duplicatesMinute: '00',
     duplicatesPeriod: 'AM',
@@ -27,6 +30,7 @@
     init() {
         this.parseTime('ytdlp', $wire.data?.ytdlp_schedule_time);
         this.parseTime('deno', $wire.data?.deno_schedule_time);
+        this.parseTime('gallerydl', $wire.data?.gallerydl_schedule_time);
         this.parseTime('duplicates', $wire.data?.duplicates_schedule_time);
         this.parseTime('storage', $wire.data?.storage_cleanup_schedule_time);
         this.parseTime('backup', $wire.data?.database_backup_schedule_time);
@@ -40,6 +44,9 @@
         $watch('denoHour', () => this.updateTime('deno'));
         $watch('denoMinute', () => this.updateTime('deno'));
         $watch('denoPeriod', () => this.updateTime('deno'));
+        $watch('gallerydlHour', () => this.updateTime('gallerydl'));
+        $watch('gallerydlMinute', () => this.updateTime('gallerydl'));
+        $watch('gallerydlPeriod', () => this.updateTime('gallerydl'));
         $watch('duplicatesHour', () => this.updateTime('duplicates'));
         $watch('duplicatesMinute', () => this.updateTime('duplicates'));
         $watch('duplicatesPeriod', () => this.updateTime('duplicates'));
@@ -86,6 +93,7 @@
         const timeFieldMap = {
             'ytdlp': 'ytdlp_schedule_time',
             'deno': 'deno_schedule_time',
+            'gallerydl': 'gallerydl_schedule_time',
             'duplicates': 'duplicates_schedule_time',
             'storage': 'storage_cleanup_schedule_time',
             'backup': 'database_backup_schedule_time',
@@ -443,6 +451,46 @@
                     <div class="flex gap-1">
                         <x-filament::button wire:click="saveDenoSchedule" icon="heroicon-m-check" color="success" size="xs">Save</x-filament::button>
                         <x-filament::button wire:click="runDenoUpdate" icon="heroicon-m-play" size="xs">Run Now</x-filament::button>
+                    </div>
+                </td>
+            </tr>
+
+            {{-- gallery-dl Update Row --}}
+            <tr>
+                <td class="align-middle py-3">
+                    <div class="font-medium text-gray-950 dark:text-white">gallery-dl update</div>
+                    <div class="text-sm text-gray-500 dark:text-gray-400">Schedule automatic updates for gallery-dl, which downloads image galleries.</div>
+                </td>
+                @foreach(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as $day)
+                <td class="text-center align-middle py-3">
+                    <input type="checkbox"
+                        wire:model="data.gallerydl_day_{{ $day }}"
+                        class="fi-checkbox-input rounded border-gray-300 text-primary-600 shadow-sm focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700">
+                </td>
+                @endforeach
+                <td class="align-middle py-3 px-2">
+                    <div class="flex items-center gap-1">
+                        <select x-model="gallerydlHour" class="fi-select-input block w-16 py-2 px-2 rounded-lg border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                            @for($i = 1; $i <= 12; $i++)
+                                <option value="{{ $i }}">{{ $i }}</option>
+                                @endfor
+                        </select>
+                        <span class="text-gray-500 dark:text-gray-400">:</span>
+                        <select x-model="gallerydlMinute" class="fi-select-input block w-16 py-2 px-2 rounded-lg border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                            @foreach(['00', '15', '30', '45'] as $min)
+                            <option value="{{ $min }}">{{ $min }}</option>
+                            @endforeach
+                        </select>
+                        <select x-model="gallerydlPeriod" class="fi-select-input block w-16 py-2 px-2 rounded-lg border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                            <option value="AM">AM</option>
+                            <option value="PM">PM</option>
+                        </select>
+                    </div>
+                </td>
+                <td class="align-middle py-3">
+                    <div class="flex gap-1">
+                        <x-filament::button wire:click="saveGalleryDlSchedule" icon="heroicon-m-check" color="success" size="xs">Save</x-filament::button>
+                        <x-filament::button wire:click="runGalleryDlUpdate" icon="heroicon-m-play" size="xs">Run Now</x-filament::button>
                     </div>
                 </td>
             </tr>

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Album;
 use App\Models\FailedDownload;
 use App\Models\Media;
 use App\Services\MaintenanceService;
@@ -55,6 +56,23 @@ describe('MaintenanceService', function () {
             expect(Media::find($unique->id))->not->toBeNull();
             expect(Media::find($dup1->id))->toBeNull();
             expect(Media::find($dup2->id))->toBeNull();
+        });
+
+        it('leaves album items alone when removing duplicates', function () {
+            // An album item can share a name and size with a standalone item
+            // (or with an item of another album); neither is a duplicate.
+            $album = Album::factory()->create();
+            $inAlbum = Media::factory()->create([
+                'name' => 'Same', 'size' => 1000, 'album_id' => $album->id, 'position' => 1,
+                'created_at' => now()->subDays(2),
+            ]);
+            $standalone = Media::factory()->create(['name' => 'Same', 'size' => 1000]);
+
+            $deletedCount = app(MaintenanceService::class)->removeDuplicates();
+
+            expect($deletedCount)->toBe(0)
+                ->and(Media::find($inAlbum->id))->not->toBeNull()
+                ->and(Media::find($standalone->id))->not->toBeNull();
         });
 
         it('returns zero when no duplicates exist', function () {
@@ -147,6 +165,22 @@ describe('MaintenanceService', function () {
             expect($deletedCount)->toBe(1);
             expect(Media::find($old->id))->toBeNull();
             expect(Media::find($recent->id))->not->toBeNull();
+        });
+
+        it('removes an album only as a whole, once all of its items are old', function () {
+            $old = Album::factory()->create();
+            Media::factory()->create(['album_id' => $old->id, 'position' => 1, 'created_at' => now()->subDays(100)]);
+            Media::factory()->create(['album_id' => $old->id, 'position' => 2, 'created_at' => now()->subDays(95)]);
+            $mixed = Album::factory()->create();
+            Media::factory()->create(['album_id' => $mixed->id, 'position' => 1, 'created_at' => now()->subDays(100)]);
+            Media::factory()->create(['album_id' => $mixed->id, 'position' => 2, 'created_at' => now()->subDays(10)]);
+
+            $deletedCount = app(MaintenanceService::class)->cleanupOldFiles(90);
+
+            expect($deletedCount)->toBe(2)
+                ->and(Album::find($old->id))->toBeNull()
+                ->and(Media::where('album_id', $old->id)->count())->toBe(0)
+                ->and($mixed->fresh()->items)->toHaveCount(2);
         });
 
         it('returns zero when no old files exist', function () {
@@ -518,6 +552,24 @@ describe('MaintenanceService', function () {
 
             expect($results['processed'])->toBe(1);
             expect($results['success'])->toBe(1);
+        });
+
+        it('also regenerates missing image thumbnails', function () {
+            $image = Media::factory()->create([
+                'mime_type' => 'image/jpeg',
+                'thumbnail_path' => null,
+            ]);
+
+            $this->mock(ThumbnailService::class)
+                ->shouldReceive('generateThumbnail')
+                ->once()
+                ->with($image->path, 'image/jpeg')
+                ->andReturn('thumbnails/photo_thumb.jpg');
+
+            $results = app(MaintenanceService::class)->regenerateThumbnails();
+
+            expect($results['processed'])->toBe(1)
+                ->and($image->fresh()->thumbnail_path)->toBe('thumbnails/photo_thumb.jpg');
         });
     });
 

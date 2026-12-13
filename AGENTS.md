@@ -30,6 +30,12 @@ on this repository. This is the single source of truth; tool-specific files
 - Bumping `YTDLP_VERSION` means reviewing yt-dlp's new option destinations and
   regenerating `resources/python/ytdlp_known_destinations.json`; see "When
   yt-dlp Changes" in `docs/DEVELOPMENT.md`.
+- Bumping `GALLERYDL_VERSION` also needs `GALLERYDL_SHA256` (see "Bundled
+  Tool Versions" in `docs/DEVELOPMENT.md`). A new gallery-dl can change its
+  JSON message format: compare a real `--dump-json` listing with
+  `tests/Fixtures/gallery-dl/` and re-run `tests/Unit/GalleryDlPostTest.php`
+  and `tests/Unit/GalleryDlTest.php` (its expression test runs the installed
+  wheel).
 - `resources/views/vendor/` holds published package views that override the
   installed ones and go stale. If a Filament component misbehaves after an
   update, compare them with `vendor/filament/*/resources/views/` first.
@@ -55,6 +61,14 @@ on this repository. This is the single source of truth; tool-specific files
   build creates neither; once a rerun of the failed jobs passes, the release
   follows. Docs-only commits should include `[skip ci]` in the message to avoid
   an extra build and release.
+- Before pushing work that will merge to `master`, bring the bundled tools to
+  their latest releases: `YTDLP_VERSION` (the latest yt-dlp nightly),
+  `GALLERYDL_VERSION` with `GALLERYDL_SHA256`, and `DENO_VERSION` with the
+  `denoland/deno` `FROM` line and `deno-version` in `ci.yml`. Every merge
+  publishes an image, and one built with old tools makes users update them
+  straight after installing. Follow "Bundled Tool Versions" and "When yt-dlp
+  Changes" in `docs/DEVELOPMENT.md`, then rebuild the dev stack and run the
+  suite before pushing.
 - Pull requests build the image without pushing it, and only when one of its
   inputs changes: `.docker/`, `.dockerignore`, the Composer and Deno
   manifests, the other files the Dockerfile copies by name, or `ci.yml`. When

@@ -9,6 +9,7 @@ use App\Settings\MaintenanceSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Process\Exception\ProcessStartFailedException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
@@ -171,6 +172,19 @@ describe('YtDlpArguments validation', function () {
         ))],
     ]);
 
+    it('keeps a proxy password out of the reasons it gives', function (Closure $fake) {
+        $fake();
+
+        expect(fn () => app(YtDlpArguments::class)->validate(['--proxy', 'socks5://me:hunter22@proxy.example:1080']))
+            ->toThrow(fn (InvalidYtDlpArgumentsException $e) => expect($e->getMessage())->toContain('socks5://me:***@')->not->toContain('hunter22'));
+    })->with([
+        'yt-dlp rejects them' => [fn () => fakeYtDlpArgumentHelper(['ok' => false, 'error_type' => 'invalid_arguments', 'error' => 'bad proxy socks5://me:hunter22@proxy.example:1080'], 2)],
+        'helper crashes' => [fn () => fakeYtDlpArgumentHelper('', 1, "ValueError: socks5://me:hunter22@proxy.example:1080\n")],
+        'helper times out' => [fn () => app()->instance(YtDlpArguments::class, new YtDlpArguments(
+            fn (array $command): Process => throw new ProcessTimedOutException(new Process($command), ProcessTimedOutException::TYPE_GENERAL)
+        ))],
+    ]);
+
     it('denies every destination the old flag denylist covered', function () {
         // --exec, --exec-before-download, --config-location(s), --load-info(-json),
         // --batch-file/-a, --output/-o, --paths/-P, --downloader/--external-downloader,
@@ -329,5 +343,36 @@ describe('YtDlpArguments layers', function () {
     it('names the layer whose text cannot be parsed', function () {
         expect(fn () => YtDlpArguments::merge([YtDlpArgumentLayer::combine('Per-domain arguments', '--referer "x')]))
             ->toThrow(InvalidYtDlpArgumentsException::class, 'Per-domain arguments: Line 1: missing closing double quote');
+    });
+});
+
+describe('YtDlpArguments network options', function () {
+    it('returns the merged network options for a URL', function () {
+        saveYtDlpExtraArgs('--proxy http://p:3128');
+        $commands = fakeYtDlpArgumentHelper([
+            'changed' => ['proxy'],
+            'network' => ['proxy' => 'http://p:3128', 'source_address' => null, 'ratelimit' => null],
+        ]);
+
+        $network = app(YtDlpArguments::class)->networkOptions('https://www.reddit.com/r/a/comments/1/b/');
+
+        expect($network)->toBe(['proxy' => 'http://p:3128', 'source_address' => null, 'ratelimit' => null])
+            ->and($commands[0])->toContain('--proxy');
+    });
+
+    it('returns no network options without arguments', function () {
+        $commands = fakeYtDlpArgumentHelper();
+
+        $network = app(YtDlpArguments::class)->networkOptions('https://imgur.com/a/x');
+
+        expect($network)->toBe(['proxy' => null, 'source_address' => null, 'ratelimit' => null])
+            ->and($commands)->toHaveCount(0);
+    });
+
+    it('refuses network options from arguments that are not allowed', function () {
+        fakeYtDlpArgumentHelper(['changed' => ['exec_cmd'], 'used' => [['token' => '--exec', 'option' => '--exec', 'dest' => 'exec_cmd']]]);
+
+        expect(fn () => app(YtDlpArguments::class)->networkOptions('https://imgur.com/a/x', new DownloadOptions('--exec x')))
+            ->toThrow(InvalidYtDlpArgumentsException::class);
     });
 });

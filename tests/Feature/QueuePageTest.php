@@ -54,6 +54,17 @@ describe('Queue Page', function () {
         expect($queue[0]['id'])->toBe('test-id-2');
     });
 
+    it('shows album progress beside the method', function () {
+        $downloadService = app(DownloadService::class);
+        $downloadService->addToQueue('album-1', 'https://imgur.com/a/abc123', 'auto');
+        $downloadService->updateStatus('album-1', 'downloading', ['method' => 'gallery-dl', 'album_progress' => '3 of 12']);
+
+        // The rows are drawn by Alpine from the queue data; the template must
+        // bind the progress text.
+        Livewire::test(Queue::class)
+            ->assertSeeHtml('x-text="item.album_progress"');
+    });
+
     it('displays upload queue items', function () {
         $uploadService = app(UploadService::class);
         $uploadService->addToQueue('upload-id', 'video.mp4', 'video/mp4');

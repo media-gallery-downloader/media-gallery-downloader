@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\ImageType;
 use App\Support\MediaFilename;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -10,15 +11,15 @@ use Symfony\Component\Process\Process;
 class ThumbnailService
 {
     /**
-     * Generate thumbnail for video or animated GIF
+     * Generate thumbnail for a video or an image
      */
     public function generateThumbnail(string $sourcePath, string $mimeType): ?string
     {
         try {
             if (str_starts_with($mimeType, 'video/')) {
                 return $this->generateVideoThumbnail($sourcePath);
-            } elseif ($mimeType === 'image/gif') {
-                return $this->generateGifThumbnail($sourcePath);
+            } elseif (str_starts_with($mimeType, 'image/')) {
+                return $this->generateImageThumbnail($sourcePath);
             }
         } catch (\Exception $e) {
             Log::error('Thumbnail generation failed', [
@@ -102,11 +103,19 @@ class ThumbnailService
     }
 
     /**
-     * Generate static thumbnail from animated GIF
+     * Generate a static thumbnail from an image (the first frame of an
+     * animated GIF or WebP)
      */
-    private function generateGifThumbnail(string $sourcePath): ?string
+    private function generateImageThumbnail(string $sourcePath): ?string
     {
         $sourceFullPath = Storage::disk('public')->path($sourcePath);
+
+        // Decode only a kept format, as its contents show it (see ImageType);
+        // anything else gets no thumbnail.
+        $imageType = ImageType::of($sourceFullPath);
+        if ($imageType === null) {
+            return null;
+        }
 
         // Generate thumbnail filename
         $thumbnailFilename = MediaFilename::thumbnailName(basename($sourcePath));
@@ -120,7 +129,9 @@ class ThumbnailService
         if ($this->hasImageMagick()) {
             $process = new Process([
                 'convert',
-                $sourceFullPath.'[0]',    // Extract first frame
+                // The decoder is named, so ImageMagick never guesses one; [0]
+                // takes the first frame.
+                ImageType::DECODERS[$imageType].':'.$sourceFullPath.'[0]',
                 '-resize',
                 '400x400',       // Resize to 400x400
                 '-background',

@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\Download\DirectDownloadHandler;
+use Illuminate\Support\Facades\Storage;
 
 function assertPublicUrl(string $url): void
 {
@@ -31,5 +32,23 @@ describe('DirectDownloadHandler SSRF guard', function () {
         config(['mgd.downloads.block_private_hosts' => false]);
 
         expect(fn () => assertPublicUrl('http://127.0.0.1/file.mp4'))->not->toThrow(Exception::class);
+    });
+});
+
+describe('DirectDownloadHandler storage', function () {
+    it('still refuses an image from the direct-download fallback', function () {
+        Storage::fake('public');
+        $file = sys_get_temp_dir().'/mgd-direct-'.uniqid().'.jpg';
+        $image = imagecreatetruecolor(8, 8);
+        imagejpeg($image, $file);
+        imagedestroy($image);
+
+        $handler = new DirectDownloadHandler;
+        $method = new ReflectionMethod($handler, 'storeAndCreateMedia');
+
+        expect(fn () => $method->invoke($handler, $file, 'Photo', 'https://example.com/p.jpg', 'image/jpeg'))
+            ->toThrow(Exception::class, 'not a video file');
+
+        @unlink($file);
     });
 });

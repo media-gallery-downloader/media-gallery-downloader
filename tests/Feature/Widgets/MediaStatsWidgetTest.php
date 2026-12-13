@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Widgets\MediaStatsWidget;
+use App\Models\Album;
 use App\Models\Media;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -23,7 +24,21 @@ describe('MediaStatsWidget', function () {
         Media::factory()->count(5)->create();
 
         Livewire::test(MediaStatsWidget::class)
-            ->assertSee('5'); // Total count
+            ->assertSee('5 videos · 0 images');
+    });
+
+    it('counts videos, images and albums separately', function () {
+        Media::factory()->count(2)->create(['mime_type' => 'video/mp4']);
+        Media::factory()->create(['mime_type' => 'image/png']);
+        $album = Album::factory()->create();
+        Media::factory()->count(2)->create(['mime_type' => 'image/jpeg', 'album_id' => $album->id]);
+        Media::factory()->create(['mime_type' => 'video/mp4', 'album_id' => $album->id]);
+
+        Livewire::test(MediaStatsWidget::class)
+            ->assertSee('3 videos · 3 images')
+            ->assertSee('1 album · ')
+            ->assertSee('New items today')
+            ->assertSee('Items added this week');
     });
 
     it('displays zero when no media exists', function () {

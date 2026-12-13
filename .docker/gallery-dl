@@ -1,0 +1,4 @@
+#!/bin/sh
+# gallery-dl runs straight from its PyPI wheel (pure Python, zipimport). The
+# app user owns the wheel so the in-app updater can replace it in place.
+exec python3 -I -c 'import sys; sys.argv[0] = "gallery-dl"; sys.path.insert(0, "/usr/local/lib/gallery-dl/gallery_dl.whl"); from gallery_dl import main; sys.exit(main())' "$@"

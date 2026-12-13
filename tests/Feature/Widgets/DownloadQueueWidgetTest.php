@@ -96,6 +96,27 @@ describe('DownloadQueueWidget', function () {
         expect($completedItems)->toHaveCount(0);
     });
 
+    it('shows album progress in the queue', function () {
+        $downloadService = app(DownloadService::class);
+        $downloadService->addToQueue('album-1', 'https://imgur.com/a/abc123', 'auto');
+        $downloadService->updateStatus('album-1', 'downloading', ['method' => 'gallery-dl', 'album_progress' => '3 of 12']);
+
+        Livewire::test(DownloadQueueWidget::class)
+            ->assertSee('gallery-dl')
+            ->assertSee('3 of 12');
+    });
+
+    it('shows an already downloaded album as skipped without a retry button', function () {
+        $downloadService = app(DownloadService::class);
+        $downloadService->addToQueue('album-2', 'https://imgur.com/a/abc123', 'auto');
+        $downloadService->updateStatus('album-2', 'skipped', ['error' => 'Already downloaded as album "Trip"']);
+
+        Livewire::test(DownloadQueueWidget::class)
+            ->assertSee('Skipped')
+            ->assertSee('Already downloaded as album')
+            ->assertDontSeeHtml('retryFailed');
+    });
+
     it('can retry failed downloads', function () {
         Queue::fake();
 

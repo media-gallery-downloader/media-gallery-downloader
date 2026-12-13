@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\Album;
 use App\Models\Media;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\InvalidYtDlpArgumentsException;
@@ -17,6 +18,7 @@ use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
@@ -124,10 +126,7 @@ class Home extends Page implements HasForms
                     ->label('Title')
                     ->required()
                     ->maxLength(255),
-                Forms\Components\TextInput::make('source')
-                    ->label('Source')
-                    ->maxLength(2048)
-                    ->helperText('Where this came from — a URL or a note.'),
+                ...$this->sourceFields('Where this came from — a URL or a note.'),
                 Forms\Components\TagsInput::make('tags')
                     ->label('Tags')
                     ->suggestions($this->tagSuggestions())
@@ -145,12 +144,130 @@ class Home extends Page implements HasForms
                 $media = Media::findOrFail($arguments['id']);
                 $media->update([
                     'name' => $data['name'],
-                    'source' => (string) ($data['source'] ?? ''), // column is NOT NULL
+                    ...$this->editedSource($data),
                 ]);
                 $media->syncTags($data['tags'] ?? []);
 
                 Notification::make()->title('Media updated')->success()->send();
             });
+    }
+
+    /**
+     * Edit an album's title, source and tags. Mounted from an album tile's
+     * info ("i") button via wire:click="mountAction('editAlbumInfo', { id })".
+     * The tags belong to the album; its items keep their own.
+     */
+    public function editAlbumInfoAction(): Action
+    {
+        return Action::make('editAlbumInfo')
+            ->modalHeading('Edit album')
+            ->modalWidth('lg')
+            ->fillForm(function (array $arguments): array {
+                $album = Album::findOrFail($arguments['id']);
+
+                return [
+                    'title' => $album->title,
+                    'tags' => $album->tags->map(fn (Tag $tag) => $tag->name)->all(),
+                    'item_count' => $album->itemCount(),
+                    'size' => $album->totalSize(),
+                    'source' => $album->source,
+                ];
+            })
+            ->form([
+                Forms\Components\TextInput::make('title')
+                    ->label('Title')
+                    ->required()
+                    ->maxLength(255),
+                ...$this->sourceFields('The post this album came from.'),
+                Forms\Components\TagsInput::make('tags')
+                    ->label('Tags')
+                    ->suggestions($this->tagSuggestions())
+                    ->helperText('Type to search existing tags or add a new one.'),
+                Forms\Components\Placeholder::make('details')
+                    ->label('Details')
+                    ->content(fn (Forms\Get $get): string => sprintf(
+                        '%d %s · %s',
+                        (int) $get('item_count'),
+                        (int) $get('item_count') === 1 ? 'item' : 'items',
+                        $this->humanSize((int) $get('size')),
+                    )),
+            ])
+            ->action(function (array $data, array $arguments): void {
+                $album = Album::findOrFail($arguments['id']);
+                $album->update(['title' => $data['title'], ...$this->editedSource($data)]);
+                $album->syncTags($data['tags'] ?? []);
+
+                Notification::make()->title('Album updated')->success()->send();
+            });
+    }
+
+    /**
+     * The info forms' Source: a link to it, with an Edit button that swaps in
+     * a text field. Until Edit is pressed the field is hidden, so saving
+     * leaves the source as it was (see editedSource()).
+     *
+     * @return array<int, Forms\Components\Component>
+     */
+    private function sourceFields(string $helperText): array
+    {
+        return [
+            Forms\Components\Hidden::make('editing_source')
+                ->dehydrated(false),
+            Forms\Components\Placeholder::make('source_link')
+                // Keyed by state path, as fields are, so its Edit action can
+                // be found inside the action modal's form.
+                ->key(fn (Forms\Components\Placeholder $component): string => $component->getStatePath())
+                ->label('Source')
+                ->content(fn (Forms\Get $get): HtmlString|string => $this->sourceLink((string) $get('source')))
+                ->hintAction(
+                    Forms\Components\Actions\Action::make('editSource')
+                        ->label('Edit')
+                        ->icon('heroicon-m-pencil-square')
+                        ->action(fn (Forms\Set $set) => $set('editing_source', true)),
+                )
+                ->hidden(fn (Forms\Get $get): bool => (bool) $get('editing_source')),
+            Forms\Components\TextInput::make('source')
+                ->label('Source')
+                ->maxLength(2048)
+                ->helperText($helperText)
+                ->visible(fn (Forms\Get $get): bool => (bool) $get('editing_source')),
+        ];
+    }
+
+    /**
+     * A web address as a link that opens in a new tab; anything else (a
+     * note, another scheme) as plain text.
+     */
+    private function sourceLink(string $source): HtmlString|string
+    {
+        $source = trim($source);
+
+        if ($source === '') {
+            return '—';
+        }
+
+        if (! preg_match('#^https?://\S+$#i', $source)) {
+            return $source;
+        }
+
+        return new HtmlString(sprintf(
+            '<a href="%1$s" target="_blank" rel="noopener noreferrer" class="text-primary-600 hover:underline dark:text-primary-400" style="word-break: break-all;">%1$s</a>',
+            e($source),
+        ));
+    }
+
+    /**
+     * The source to save: only when its field was opened with Edit (a hidden
+     * field is left out of the form's data).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{source?: string}
+     */
+    private function editedSource(array $data): array
+    {
+        return array_key_exists('source', $data)
+            ? ['source' => (string) ($data['source'] ?? '')] // column is NOT NULL
+            : [];
     }
 
     /** Existing tag names, most-recent first, for the tags-input autocomplete. */
@@ -325,7 +442,7 @@ class Home extends Page implements HasForms
                         ->schema([
                             Forms\Components\TextInput::make('url')
                                 ->hiddenLabel()
-                                ->placeholder('Enter video URL')
+                                ->placeholder('Enter video or gallery URL')
                                 ->url()
                                 ->required()
                                 // Enter starts the download. The form itself can't

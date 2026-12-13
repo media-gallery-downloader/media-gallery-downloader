@@ -52,6 +52,22 @@ describe('inspect_ytdlp_args.py with the installed yt-dlp', function () {
             ->and($result['report']['aliases'])->toBe([]);
     });
 
+    it('reports the network option values', function () {
+        $result = runYtDlpArgumentHelper('--proxy', 'socks5://127.0.0.1:9050', '-4', '--limit-rate', '500K');
+
+        expect($result['report']['network'])->toBe([
+            'proxy' => 'socks5://127.0.0.1:9050',
+            'source_address' => '0.0.0.0',
+            'ratelimit' => 512000,
+        ]);
+    });
+
+    it('reports no network values for other options', function () {
+        $result = runYtDlpArgumentHelper('-N', '4');
+
+        expect($result['report']['network'])->toBe(['proxy' => null, 'source_address' => null, 'ratelimit' => null]);
+    });
+
     it('follows yt-dlp\'s own spelling rules', function () {
         // "-xo/tmp/x" is -x plus -o /tmp/x; "--exec-b" abbreviates --exec-before-download.
         $result = runYtDlpArgumentHelper('-xo/tmp/x', '--exec-b', 'touch /tmp/pwned');

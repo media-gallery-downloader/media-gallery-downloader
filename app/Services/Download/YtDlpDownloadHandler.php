@@ -5,6 +5,8 @@ namespace App\Services\Download;
 use App\Models\Media;
 use App\Services\Sites\SiteCookieCopy;
 use App\Services\Sites\SiteResolver;
+use App\Support\CommandSecrets;
+use App\Support\Deadline;
 use Symfony\Component\Process\Process;
 
 /**
@@ -14,6 +16,9 @@ use Symfony\Component\Process\Process;
 class YtDlpDownloadHandler extends BaseDownloadHandler
 {
     private DownloadOptions $options;
+
+    /** The URL whose site settings (cookies, arguments) this run uses, when not its own. */
+    private ?string $siteUrl = null;
 
     public function __construct(private ?YtDlpArguments $arguments = null)
     {
@@ -46,26 +51,53 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
     public function download(string $url, string $downloadId, ?callable $progressCallback = null): Media
     {
         $tempDir = $this->createTempDirectory('ytdlp');
+
+        try {
+            $fetched = $this->fetch($url, $tempDir, $progressCallback);
+
+            return $this->storeAndCreateMedia($fetched['file'], $fetched['title'], $url);
+        } finally {
+            $this->cleanupTempDirectory($tempDir);
+        }
+    }
+
+    /**
+     * Run yt-dlp on $url into $tempDir (metadata, then the download) and
+     * return the downloaded video and its title. Cookies and extra arguments
+     * are those of $siteUrl when given: a Reddit post's video is fetched from
+     * v.redd.it with the post's site settings.
+     *
+     * @return array{file: string, title: string}
+     */
+    public function fetch(string $url, string $tempDir, ?callable $progressCallback = null, ?string $siteUrl = null): array
+    {
+        $this->siteUrl = $siteUrl;
         $cookies = null;
 
         try {
             // yt-dlp works on a private copy of the site's cookies (see
             // SiteCookieCopy), written back once both runs are over.
-            $cookies = $this->arguments()->copyCookies($url, $tempDir);
+            $cookies = $this->arguments()->copyCookies($this->settingsUrl($url), $tempDir);
 
             // Get video metadata (this will fail if yt-dlp can't handle the URL)
             $metadata = $this->fetchMetadata($url, $tempDir, $cookies);
             $videoTitle = $metadata['fulltitle'] ?? $metadata['title'];
 
-            // Download the video
-            $downloadedFile = $this->executeDownload($url, $tempDir, $downloadId, $progressCallback, $cookies);
+            $downloadedFile = $this->executeDownload($url, $tempDir, '', $progressCallback, $cookies);
 
-            // Create media record
-            return $this->storeAndCreateMedia($downloadedFile, $videoTitle, $url);
+            return ['file' => $downloadedFile, 'title' => (string) $videoTitle];
         } finally {
             $cookies?->writeBack();
-            $this->cleanupTempDirectory($tempDir);
+            $this->siteUrl = null;
         }
+    }
+
+    /**
+     * The URL whose site settings apply to a run on $url.
+     */
+    private function settingsUrl(string $url): string
+    {
+        return $this->siteUrl ?? $url;
     }
 
     /**
@@ -75,12 +107,13 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
      */
     protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
     {
-        $metadataProcess = new Process($this->buildMetadataCommand($url, $cookies), $workingDirectory);
-        $metadataProcess->setTimeout(config('mgd.timeouts.metadata', 120));
-        $metadataProcess->run();
+        $command = $this->buildMetadataCommand($url, $cookies);
+        $metadataProcess = $this->process($command, $workingDirectory);
+        $metadataProcess->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.metadata', 120)));
+        CommandSecrets::run($metadataProcess, $command);
 
         if (! $metadataProcess->isSuccessful()) {
-            throw new \Exception($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($url, $cookies)));
+            throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
         }
 
         $metadata = json_decode($metadataProcess->getOutput(), true);
@@ -89,6 +122,16 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         }
 
         return $metadata;
+    }
+
+    /**
+     * The process that runs $command.
+     *
+     * @param  list<string>  $command
+     */
+    protected function process(array $command, ?string $workingDirectory): Process
+    {
+        return new Process($command, $workingDirectory);
     }
 
     /**
@@ -109,7 +152,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             ...self::cookieArguments($cookies),
             // Extra arguments go last, right before "--" (which stops the
             // URL from ever being read as an option) and the URL.
-            ...$this->arguments()->extraArguments($url, $this->options),
+            ...$this->arguments()->extraArguments($this->settingsUrl($url), $this->options),
             '--',
             $url,
         ];
@@ -129,10 +172,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         $command = $this->buildDownloadCommand($url, $outputTemplate, $cookies);
 
         // Run in the temp directory so nothing lands in the app's working directory.
-        $process = new Process($command, $tempDir);
-        $process->setTimeout(config('mgd.timeouts.download', 600));
+        $process = $this->process($command, $tempDir);
+        $process->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.download', 600)));
 
-        $process->run(function ($type, $buffer) use ($progressCallback) {
+        CommandSecrets::run($process, $command, function ($type, $buffer) use ($progressCallback) {
             if ($type === Process::OUT && $progressCallback) {
                 if (preg_match('/\[download\]\s+(\d+(?:\.\d+)?)%/', $buffer, $matches)) {
                     $percent = (float) $matches[1];
@@ -142,7 +185,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         });
 
         if (! $process->isSuccessful()) {
-            throw new \Exception($this->parseError($process->getErrorOutput(), self::noCookiesHint($url, $cookies)));
+            throw new \Exception(CommandSecrets::redact($this->parseError($process->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies)), $command));
         }
 
         $files = glob($tempDir.'/*');
@@ -198,7 +241,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // Extra arguments go last, right before "--" (which stops the URL
         // from ever being read as an option) and the URL: they can override
         // the defaults above, and nothing the app adds comes after them.
-        $command = array_merge($command, $this->arguments()->extraArguments($url, $this->options));
+        $command = array_merge($command, $this->arguments()->extraArguments($this->settingsUrl($url), $this->options));
 
         $command[] = '--';
         $command[] = $url;

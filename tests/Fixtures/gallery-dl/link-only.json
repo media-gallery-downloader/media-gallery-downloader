@@ -1,0 +1,32 @@
+[
+  [
+    2,
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "id": "lnk0001",
+      "title": "Check this out",
+      "subreddit": "videos",
+      "num": 0
+    }
+  ],
+  [
+    6,
+    "https://youtu.be/dQw4w9WgXcQ",
+    {
+      "category": "reddit",
+      "subcategory": "submission",
+      "id": "lnk0001",
+      "title": "Check this out",
+      "subreddit": "videos",
+      "num": 0
+    }
+  ],
+  [
+    -1,
+    {
+      "error": "NoExtractorError",
+      "message": "Unsupported URL 'https://example.org/article'"
+    }
+  ]
+]

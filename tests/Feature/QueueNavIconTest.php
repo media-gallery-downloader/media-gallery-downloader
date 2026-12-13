@@ -3,6 +3,7 @@
 use App\Livewire\QueueNavIcon;
 use App\Services\DownloadService;
 use App\Services\UploadService;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 
@@ -75,6 +76,17 @@ describe('QueueNavIcon', function () {
         $queue = $downloadService->getQueue();
         $failedItems = collect($queue)->where('status', 'failed');
         expect($failedItems)->toHaveCount(0);
+    });
+
+    it('tells the user an album was already downloaded and clears the row', function () {
+        $downloadService = app(DownloadService::class);
+        $downloadService->addToQueue('skipped-id', 'https://imgur.com/a/abc123', 'auto');
+        $downloadService->updateStatus('skipped-id', 'skipped', ['error' => 'Already downloaded as album "Trip"']);
+
+        Livewire::test(QueueNavIcon::class);
+
+        Notification::assertNotified('Already downloaded');
+        expect($downloadService->getQueue())->toBe([]);
     });
 
     it('handles empty queues gracefully', function () {

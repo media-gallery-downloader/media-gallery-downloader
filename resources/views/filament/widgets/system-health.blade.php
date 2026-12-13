@@ -108,6 +108,54 @@
                 @endif
             </div>
 
+            {{-- gallery-dl Status --}}
+            <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-800" wire:init="loadGalleryDlData">
+                @if($galleryDlData)
+                <div class="flex items-center gap-2 mb-2">
+                    @if($galleryDlData['installed'])
+                    <x-heroicon-s-check-circle class="w-5 h-5 text-success-500" />
+                    @else
+                    <x-heroicon-s-x-circle class="w-5 h-5 text-danger-500" />
+                    @endif
+                    <span class="font-medium text-gray-900 dark:text-white">gallery-dl</span>
+                </div>
+                @if($galleryDlData['installed'])
+                <div class="text-sm text-gray-600 dark:text-gray-400">
+                    <div>Version: {{ $galleryDlData['current_version'] }}</div>
+                    @if($galleryDlData['latest_version'])
+                    <div>Latest: {{ $galleryDlData['latest_version'] }}</div>
+                    @if($galleryDlData['is_up_to_date'])
+                    <span class="text-success-500">✓ Up to date</span>
+                    @else
+                    <div class="mt-2">
+                        <x-filament::button
+                            wire:click="updateGalleryDl"
+                            size="xs"
+                            color="warning"
+                            icon="heroicon-m-arrow-up-circle">
+                            Update Now
+                        </x-filament::button>
+                    </div>
+                    @endif
+                    @endif
+                </div>
+                @else
+                <div class="text-sm text-danger-500">Not installed</div>
+                @endif
+                @else
+                <div class="animate-pulse">
+                    <div class="flex items-center gap-2 mb-2">
+                        <div class="w-5 h-5 bg-gray-300 dark:bg-gray-600 rounded-full"></div>
+                        <div class="h-4 bg-gray-300 dark:bg-gray-600 rounded w-12"></div>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="h-3 bg-gray-200 dark:bg-gray-700 rounded w-24"></div>
+                        <div class="h-3 bg-gray-200 dark:bg-gray-700 rounded w-20"></div>
+                    </div>
+                </div>
+                @endif
+            </div>
+
             {{-- FFmpeg Status --}}
             <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-800" wire:init="loadFfmpegData">
                 @if($ffmpegData)

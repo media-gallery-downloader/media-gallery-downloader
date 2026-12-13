@@ -50,11 +50,18 @@ $hasCompleted = ($data['stats']['completed'] ?? 0) > 0;
                     </div>
                     <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                         <span>Method: {{ $item['method'] ?? 'auto' }}</span>
+                        @if(!empty($item['album_progress']))
+                        <span>•</span>
+                        <span>{{ $item['album_progress'] }}</span>
+                        @endif
                         @if(isset($item['added_at']))
                         <span>•</span>
                         <span>{{ \Carbon\Carbon::parse($item['added_at'])->diffForHumans() }}</span>
                         @endif
                     </div>
+                    @if(($item['status'] ?? '') === 'skipped' && !empty($item['error']))
+                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ $item['error'] }}</div>
+                    @endif
                 </div>
                 <div class="flex items-center gap-2 ml-4">
                     @switch($item['status'] ?? 'queued')
@@ -84,6 +91,11 @@ $hasCompleted = ($data['stats']['completed'] ?? 0) > 0;
                         icon="heroicon-m-arrow-path">
                         Retry
                     </x-filament::button>
+                    @break
+                    @case('skipped')
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                        Skipped
+                    </span>
                     @break
                     @default
                     <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">

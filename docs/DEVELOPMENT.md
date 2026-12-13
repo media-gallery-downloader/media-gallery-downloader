@@ -309,6 +309,63 @@ live data, so they stay on throwaway data and clean up after themselves
 - `tests/Feature/` - Pest feature tests for Filament pages
 - `tests/e2e/` - Deno acceptance tests for browser interactions
 
+## Image Galleries
+
+Downloads ask gallery-dl first (`app/Services/GalleryDl/`).
+`GalleryDl::listPost()` lists the URL with `--dump-json`, capped at two posts.
+Links to other posts are listed, not followed, up to 21 of them: gallery-dl
+stops listing at the cap, one past the 20 mgd follows. Two different posts, or
+a page of nothing but links, mean a collection, which is refused. A page of
+nothing but one link (Imgur's `/gallery/` page points at its `/a/` album) is
+listed as the page it points at. When the first listing may have cut a post
+short, it lists again without the post cap.
+
+`GalleryPlanner` lists each linked post on its own, with that link's site
+settings, and adds its media to the post's. Links gallery-dl doesn't support,
+links to collections and links inside linked posts are left out and logged. A
+linked post gallery-dl can't read is named in the post's `failedLinks`: the
+album keeps the rest and counts as partial, so a retry tries again, and when
+it was all the post had, the download fails with its reason. The planner then
+turns the listing into a plan: an unsupported URL or a single video goes to
+yt-dlp, one image becomes an image item, and several items become an album.
+
+`GalleryDownloader` saves the plan: one gallery-dl run per page the items were
+listed from (the post, and each linked post), with that page's site settings,
+fetches the images and direct video files. A per-run config names each file
+`item_NNNN` and turns gallery-dl's own link following off. `ytdl:` items go
+through yt-dlp with their page's site settings. Files are chosen, and saved
+items found again, by URL path, so a re-signed URL or another CDN host is still
+the same file; when two files of the post share a path, by the whole URL
+(`GalleryDlItem::key()`, mirrored in Python in `GalleryDl`).
+
+An `Album` holds its items as ordinary `Media` rows (`album_id`, `position`).
+Each item keeps its own file URL as `source`, which restore and duplicate checks
+go by. The album keeps the post URL and a `site_key` (`<category>:<post id>`)
+that finds it again on a retry. The gallery grid lists albums and standalone
+media together (`App\Support\GalleryListing`), loading each album's counts and
+cover but not its items. Each tile's media links to the full-size file, and an
+album tile to `GET /api/albums/{id}` (its items as JSON), for hover-zoom browser
+extensions. The album viewer fetches the items from the same endpoint when it
+opens.
+
+Images are judged by their contents, never their names
+(`App\Support\ImageType`): `MediaStorer` keeps only JPEG, PNG, GIF, WebP, AVIF
+and BMP, and `ThumbnailService` names ImageMagick's decoder so it never picks
+one from a file's bytes.
+
+gallery-dl runs from its PyPI wheel (`/usr/local/lib/gallery-dl/gallery_dl.whl`)
+through the `.docker/gallery-dl` wrapper, with `--config-ignore` plus
+`resources/gallery-dl/config.json`, which holds the built-in per-site settings.
+Its runs also set `OPENSSL_CONF` to `resources/gallery-dl/openssl.cnf`, a
+TLS 1.2 minimum. gallery-dl uses Debian's urllib3 1.26, which sets no minimum,
+and OpenSSL turns off every version above a gap, so Reddit's `tls12: false`
+would otherwise leave only TLS 1.0 and 1.1. A listing error names its Python
+error type when it isn't one of gallery-dl's own, carries gallery-dl's warning
+lines, and says when the URL's site has no cookies.
+
+Without a working gallery-dl (outside Docker, in CI, or a broken install) every
+URL counts as unsupported and downloads take the yt-dlp path.
+
 ## Maintenance
 
 ### Bundled Tool Versions
@@ -324,10 +381,16 @@ The image pins its tools so each build states exactly what it ships:
   `DENO_VERSION` (runtime; bump it together with the `denoland/deno` `FROM`
   line and `deno-version` in `.github/workflows/ci.yml`), and
   `CURL_CFFI_VERSION` (keep it inside the `curl-cffi` range in yt-dlp's
-  `pyproject.toml`, or yt-dlp silently loses browser impersonation).
+  `pyproject.toml`, or yt-dlp silently loses browser impersonation), and
+  `GALLERYDL_VERSION` with `GALLERYDL_SHA256` (the SHA-256 of the
+  `py3-none-any` wheel, from `https://pypi.org/pypi/gallery-dl/<version>/json`;
+  the build refuses a wheel that doesn't match).
 
-The in-app updater still moves yt-dlp and Deno to their latest releases at
-runtime; the pins only decide what a fresh container starts with.
+The in-app updater still moves yt-dlp, Deno and gallery-dl to their latest
+releases at runtime; the pins only decide what a fresh container starts with.
+Bring all three to their latest releases before pushing work that will merge to
+`master`: every merge publishes an image, and one built with old tools makes
+users update them straight after installing.
 
 `composer.json` pins `config.platform.php` (e.g. `8.4.27`): Composer and
 Dependabot resolve PHP packages against that version, not the machine's. Bump it

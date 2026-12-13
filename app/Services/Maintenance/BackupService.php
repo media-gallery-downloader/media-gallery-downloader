@@ -3,6 +3,7 @@
 namespace App\Services\Maintenance;
 
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\Album;
 use App\Models\Media;
 use App\Services\ThumbnailService;
 use App\Settings\MaintenanceSettings;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 /**
  * Handles database backup and restore operations
@@ -88,7 +90,7 @@ class BackupService extends BaseMaintenanceService
             // Opening a missing SQLite file creates it, and an empty database
             // must not pass for a backup.
             if (! File::exists($database)) {
-                throw new \RuntimeException("{$database} does not exist");
+                throw new RuntimeException("{$database} does not exist");
             }
 
             $connection = new \PDO('sqlite:'.$database);
@@ -195,10 +197,13 @@ class BackupService extends BaseMaintenanceService
     }
 
     /**
-     * Restore media records from a SQL backup file
+     * Restore media records and albums from a backup file: a SQLite database
+     * (mgd's backups, whatever their extension) or a text SQL dump.
      *
-     * @param  string  $sqlContent  The SQL content from backup file
-     * @return array ['imported' => int, 'skipped' => int, 'queued' => int]
+     * @param  string  $sqlContent  The backup file's contents
+     * @return array{imported: int, skipped: int, queued: int, no_source: list<string>, duplicates: list<string>}
+     *
+     * @throws RuntimeException when the file is not a backup mgd can read
      */
     public function restoreFromBackup(string $sqlContent): array
     {
@@ -207,7 +212,7 @@ class BackupService extends BaseMaintenanceService
             return $this->restoreFromSqliteBackup($sqlContent);
         }
 
-        // Otherwise, try to parse as SQL INSERT statements
+        // Otherwise, read it as a SQL dump
         return $this->restoreFromSqlDump($sqlContent);
     }
 
@@ -216,12 +221,6 @@ class BackupService extends BaseMaintenanceService
      */
     protected function restoreFromSqliteBackup(string $dbContent): array
     {
-        $imported = 0;
-        $skipped = 0;
-        $queued = 0;
-        $duplicateRecords = [];
-        $noSourceRecords = [];
-
         // Create a temporary file for the backup database
         $tempDbPath = storage_path('app/temp/restore_'.uniqid().'.db');
         if (! File::exists(dirname($tempDbPath))) {
@@ -235,154 +234,71 @@ class BackupService extends BaseMaintenanceService
             $backupDb = new \PDO('sqlite:'.$tempDbPath);
             $backupDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 
-            // Get all media records from backup
-            $stmt = $backupDb->query('SELECT * FROM media');
-            $backupRecords = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-
-            foreach ($backupRecords as $record) {
-                $result = $this->processBackupRecord($record);
-                $imported += $result['imported'];
-                $skipped += $result['skipped'];
-                $queued += $result['queued'];
-                if ($result['no_source']) {
-                    $noSourceRecords[] = $result['no_source'];
-                }
-                if ($result['duplicate']) {
-                    $duplicateRecords[] = $result['duplicate'];
-                }
-            }
-
-            Log::info('Restored from SQLite backup', [
-                'imported' => $imported,
-                'skipped' => $skipped,
-                'queued' => $queued,
-                'no_source' => count($noSourceRecords),
-                'duplicates' => count($duplicateRecords),
-            ]);
+            return $this->restoreFromDatabase($backupDb, 'Restored from SQLite backup');
         } finally {
             // Clean up temp file
             if (File::exists($tempDbPath)) {
                 File::delete($tempDbPath);
             }
         }
-
-        return [
-            'imported' => $imported,
-            'skipped' => $skipped,
-            'queued' => $queued,
-            'no_source' => $noSourceRecords,
-            'duplicates' => $duplicateRecords,
-        ];
     }
 
     /**
-     * Process a single backup record for import
-     */
-    protected function processBackupRecord(array $record): array
-    {
-        $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
-
-        // Skip records without source URL - they can't be re-downloaded
-        if (empty($record['source'])) {
-            $result['no_source'] = $record['name'] ?? 'Unknown';
-
-            return $result;
-        }
-
-        // Check if record already exists (by name + size, or by source URL)
-        $existing = Media::where(function ($query) use ($record) {
-            $query->where('name', $record['name'])
-                ->where('size', $record['size']);
-        })->orWhere(function ($query) use ($record) {
-            // $record['source'] is guaranteed non-empty here (checked above).
-            $query->where('source', $record['source']);
-        })->first();
-
-        if ($existing) {
-            $result['duplicate'] = $record['name'] ?? 'Unknown';
-            $result['skipped'] = 1;
-
-            return $result;
-        }
-
-        // Create new media record
-        $media = Media::create([
-            'name' => $record['name'],
-            'mime_type' => $record['mime_type'],
-            'size' => $record['size'] ?? 0,
-            'file_name' => $record['file_name'] ?? null,
-            'path' => $record['path'] ?? null,
-            'url' => $record['url'] ?? null,
-            'source' => $record['source'],
-            'thumbnail_path' => null,
-            'created_at' => $record['created_at'] ?? now(),
-            'updated_at' => $record['updated_at'] ?? now(),
-        ]);
-
-        $result['imported'] = 1;
-
-        // Check if file exists locally
-        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
-
-        if ($fileExists) {
-            // Regenerate thumbnail if needed
-            if ($media->needsThumbnail()) {
-                $thumbnailPath = $this->thumbnailService->generateThumbnail($record['path'], $record['mime_type']);
-                if ($thumbnailPath) {
-                    $media->update(['thumbnail_path' => $thumbnailPath]);
-                }
-            }
-        } else {
-            // No local file, but $record['source'] is guaranteed (checked above):
-            // queue it for re-download.
-            ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
-            $result['queued'] = 1;
-        }
-
-        return $result;
-    }
-
-    /**
-     * Restore from SQL dump (INSERT statements)
+     * Restore from a text SQL dump: mysqldump's, or a standard one such as
+     * sqlite3's .dump. The tables a restore reads are loaded into a database
+     * in memory, by column name, and restored from there the way a SQLite
+     * backup is.
      */
     protected function restoreFromSqlDump(string $sqlContent): array
+    {
+        $tables = SqlDump::read($sqlContent, ['media', 'albums', 'tags', 'taggables']);
+
+        if (! isset($tables['media'])) {
+            throw new RuntimeException('This file is neither an mgd SQLite backup nor a SQL dump with a media table.');
+        }
+
+        $backupDb = new \PDO('sqlite::memory:');
+        $backupDb->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+        $quote = fn (string $name) => '"'.str_replace('"', '""', $name).'"';
+
+        foreach ($tables as $table => ['columns' => $columns, 'rows' => $rows]) {
+            $backupDb->exec(sprintf('CREATE TABLE %s (%s)', $quote($table), implode(', ', array_map($quote, $columns))));
+
+            foreach ($rows as $row) {
+                $backupDb->prepare(sprintf(
+                    'INSERT INTO %s (%s) VALUES (%s)',
+                    $quote($table),
+                    implode(', ', array_map($quote, array_keys($row))),
+                    implode(', ', array_fill(0, count($row), '?')),
+                ))->execute(array_values($row));
+            }
+        }
+
+        return $this->restoreFromDatabase($backupDb, 'Restored from SQL dump');
+    }
+
+    /**
+     * Restore the albums and media of a backup opened as a database.
+     *
+     * @return array{imported: int, skipped: int, queued: int, no_source: list<string>, duplicates: list<string>}
+     */
+    private function restoreFromDatabase(\PDO $backupDb, string $logMessage): array
     {
         $imported = 0;
         $skipped = 0;
         $queued = 0;
-        $noSourceRecords = [];
         $duplicateRecords = [];
+        $noSourceRecords = [];
 
-        // Parse INSERT statements for the media table
-        preg_match_all(
-            '/INSERT\s+INTO\s+["\']?media["\']?\s*(?:\([^)]+\))?\s*VALUES\s*\(([^;]+)\);/i',
-            $sqlContent,
-            $matches
-        );
+        // Albums first, so their items can be linked as they come in.
+        // A backup from before albums has no albums table and no
+        // album_id column, and restores as it always did.
+        $albumIds = $this->restoreAlbums($backupDb);
 
-        if (empty($matches[1])) {
-            Log::warning('No media INSERT statements found in SQL dump');
-
-            return ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => []];
-        }
-
-        foreach ($matches[1] as $valuesStr) {
-            $values = str_getcsv($valuesStr, ',', "'");
-
-            if (count($values) < 5) {
-                continue;
-            }
-
-            $record = [
-                'name' => trim($values[1] ?? '', "'\""),
-                'mime_type' => trim($values[2] ?? '', "'\""),
-                'size' => (int) ($values[3] ?? 0),
-                'file_name' => trim($values[4] ?? '', "'\"") ?: null,
-                'path' => trim($values[5] ?? '', "'\"") ?: null,
-                'source' => trim($values[7] ?? '', "'\"") ?: null,
-            ];
-
-            $result = $this->processBackupRecordFromDump($record);
+        foreach ($backupDb->query('SELECT * FROM media')->fetchAll(\PDO::FETCH_ASSOC) as $record) {
+            $albumId = isset($record['album_id']) ? ($albumIds[(int) $record['album_id']] ?? null) : null;
+            $tags = isset($record['id']) ? $this->backupTagNames($backupDb, Media::class, (int) $record['id']) : [];
+            $result = $this->processBackupRecord($record, $albumId, $tags);
             $imported += $result['imported'];
             $skipped += $result['skipped'];
             $queued += $result['queued'];
@@ -394,7 +310,7 @@ class BackupService extends BaseMaintenanceService
             }
         }
 
-        Log::info('Restored from SQL dump', [
+        Log::info($logMessage, [
             'imported' => $imported,
             'skipped' => $skipped,
             'queued' => $queued,
@@ -412,55 +328,158 @@ class BackupService extends BaseMaintenanceService
     }
 
     /**
-     * Process a single backup record from SQL dump
+     * Restore a backup's albums: an album already here (same site key, or
+     * same post URL for one without a key) is reused, any other is created with its title, source, site key, expected
+     * item count and tags.
+     *
+     * @return array<int, int> the backup's album IDs mapped to this database's
      */
-    protected function processBackupRecordFromDump(array $record): array
+    protected function restoreAlbums(\PDO $backupDb): array
+    {
+        if (! $this->backupHasTable($backupDb, 'albums')) {
+            return [];
+        }
+
+        $albumIds = [];
+        foreach ($backupDb->query('SELECT * FROM albums')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $siteKey = ($row['site_key'] ?? null) ?: null;
+            $expected = (int) ($row['expected_count'] ?? 0);
+            $album = Album::findForPost($siteKey, (string) ($row['source'] ?? ''));
+
+            if ($album !== null) {
+                if ($expected > $album->expected_count) {
+                    $album->update(['expected_count' => $expected]);
+                }
+            } else {
+                $album = Album::create([
+                    'title' => ($row['title'] ?? null) ?: 'Album',
+                    'source' => (string) ($row['source'] ?? ''),
+                    'site_key' => $siteKey,
+                    'expected_count' => $expected,
+                ]);
+
+                $tags = $this->backupTagNames($backupDb, Album::class, (int) $row['id']);
+                if ($tags !== []) {
+                    $album->attachTags($tags);
+                }
+            }
+
+            $albumIds[(int) $row['id']] = $album->id;
+        }
+
+        return $albumIds;
+    }
+
+    /**
+     * Tag names a backup gives one model (spatie/laravel-tags stores each
+     * name as JSON keyed by locale).
+     *
+     * @return list<string>
+     */
+    private function backupTagNames(\PDO $backupDb, string $type, int $id): array
+    {
+        if (! $this->backupHasTable($backupDb, 'tags') || ! $this->backupHasTable($backupDb, 'taggables')) {
+            return [];
+        }
+
+        $stmt = $backupDb->prepare('SELECT tags.name FROM tags JOIN taggables ON taggables.tag_id = tags.id WHERE taggables.taggable_type = ? AND taggables.taggable_id = ?');
+        $stmt->execute([$type, $id]);
+
+        $names = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $name) {
+            $decoded = json_decode((string) $name, true);
+            $name = is_array($decoded) ? ($decoded[app()->getLocale()] ?? reset($decoded)) : $name;
+            if (is_string($name) && $name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    private function backupHasTable(\PDO $backupDb, string $table): bool
+    {
+        $stmt = $backupDb->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $stmt->execute([$table]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Process a single backup record for import; $albumId links it to its
+     * restored album, at its backed-up position, and a record it creates gets
+     * $tags.
+     *
+     * @param  list<string>  $tags
+     */
+    protected function processBackupRecord(array $record, ?int $albumId = null, array $tags = []): array
     {
         $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
 
-        // Skip records without source URL
-        if (empty($record['source'])) {
-            $result['no_source'] = $record['name'] ?: 'Unknown';
+        // A record comes back when its file is here, or when its source is a
+        // web address to download the file from again. An upload ("local") or
+        // a bulk import ("import") whose file is gone has neither: it is
+        // listed, not added as an item with nothing behind it.
+        $source = (string) ($record['source'] ?? '');
+        $downloadable = preg_match('#^https?://#i', $source) === 1;
+        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
+
+        if (! $fileExists && ! $downloadable) {
+            $result['no_source'] = $record['name'] ?? 'Unknown';
 
             return $result;
         }
 
-        // Check for duplicates
-        $existing = Media::where('name', $record['name'])
-            ->where('size', $record['size'])
-            ->first();
+        // Check if record already exists: by name + size, or by its web
+        // address. Every upload's source is "local", so that one matches
+        // nothing by itself.
+        $existing = Media::where(function ($query) use ($record) {
+            $query->where('name', $record['name'])
+                ->where('size', $record['size']);
+        })->when($downloadable, fn ($query) => $query->orWhere('source', $source))->first();
 
         if ($existing) {
-            $result['duplicate'] = $record['name'] ?: 'Unknown';
+            $result['duplicate'] = $record['name'] ?? 'Unknown';
             $result['skipped'] = 1;
 
             return $result;
         }
 
+        // Create new media record
         $media = Media::create([
             'name' => $record['name'],
             'mime_type' => $record['mime_type'],
-            'size' => $record['size'],
-            'file_name' => $record['file_name'],
-            'path' => $record['path'],
-            'url' => $record['path'] ? Storage::url($record['path']) : null,
-            'source' => $record['source'],
+            'size' => $record['size'] ?? 0,
+            'file_name' => $record['file_name'] ?? null,
+            'path' => $record['path'] ?? null,
+            'url' => $record['url'] ?? null,
+            // The column needs a value; a file with no source is a local one.
+            'source' => $source !== '' ? $source : 'local',
+            'thumbnail_path' => null,
+            'album_id' => $albumId,
+            'position' => $albumId !== null && isset($record['position']) ? (int) $record['position'] : null,
+            'created_at' => $record['created_at'] ?? now(),
+            'updated_at' => $record['updated_at'] ?? now(),
         ]);
 
         $result['imported'] = 1;
 
-        // Check if file exists, queue download if not
-        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
+        if ($tags !== []) {
+            $media->attachTags($tags);
+        }
 
-        if (! $fileExists) {
-            // $record['source'] is guaranteed non-empty here (checked above).
+        if ($fileExists) {
+            // Regenerate thumbnail if needed
+            if ($media->needsThumbnail()) {
+                $thumbnailPath = $this->thumbnailService->generateThumbnail($record['path'], $record['mime_type']);
+                if ($thumbnailPath) {
+                    $media->update(['thumbnail_path' => $thumbnailPath]);
+                }
+            }
+        } else {
+            // No local file, but a web address to fetch it from (checked above).
             ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
             $result['queued'] = 1;
-        } elseif ($fileExists && $media->needsThumbnail()) {
-            $thumbnailPath = $this->thumbnailService->generateThumbnail($record['path'], $record['mime_type']);
-            if ($thumbnailPath) {
-                $media->update(['thumbnail_path' => $thumbnailPath]);
-            }
         }
 
         return $result;

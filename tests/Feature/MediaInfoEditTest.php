@@ -12,11 +12,14 @@ describe('media info edit action', function () {
         $media = Media::factory()->create(['name' => 'Old Title', 'source' => 'local']);
 
         Livewire::test(Home::class)
-            ->callAction('editMediaInfo', data: [
+            ->mountAction('editMediaInfo', ['id' => $media->id])
+            ->callFormComponentAction('source_link', 'editSource', formName: 'mountedActionForm')
+            ->setActionData([
                 'name' => 'New Title',
                 'source' => 'https://example.com/clip',
                 'tags' => ['funny', 'cat'],
-            ], arguments: ['id' => $media->id])
+            ])
+            ->callMountedAction()
             ->assertHasNoActionErrors();
 
         $media->refresh();
@@ -36,6 +39,47 @@ describe('media info edit action', function () {
             ->and($media->file_name)->toBe('a-123.mp4')   // filename untouched
             ->and($media->path)->toBe('media/a-123.mp4');
     });
+
+    it('shows the source as a link that opens in a new tab, not as a field', function () {
+        $media = Media::factory()->create(['source' => 'https://example.com/clip?a=1&b=2']);
+
+        Livewire::test(Home::class)
+            ->mountAction('editMediaInfo', ['id' => $media->id])
+            ->assertFormFieldIsHidden('source', 'mountedActionForm')
+            ->assertSeeHtml('href="https://example.com/clip?a=1&amp;b=2" target="_blank" rel="noopener noreferrer"');
+    });
+
+    it('makes the source editable only after its Edit button is pressed', function () {
+        $media = Media::factory()->create(['source' => 'https://example.com/clip']);
+
+        Livewire::test(Home::class)
+            ->mountAction('editMediaInfo', ['id' => $media->id])
+            ->assertFormComponentActionVisible('source_link', 'editSource', formName: 'mountedActionForm')
+            ->callFormComponentAction('source_link', 'editSource', formName: 'mountedActionForm')
+            ->assertFormFieldIsVisible('source', 'mountedActionForm')
+            ->assertActionDataSet(['source' => 'https://example.com/clip']);
+    });
+
+    it('keeps the source when the form is saved without editing it', function () {
+        $media = Media::factory()->create(['name' => 'Clip', 'source' => 'https://example.com/clip']);
+
+        Livewire::test(Home::class)
+            ->callAction('editMediaInfo', data: ['name' => 'Renamed', 'tags' => []], arguments: ['id' => $media->id])
+            ->assertHasNoActionErrors();
+
+        expect($media->fresh()->source)->toBe('https://example.com/clip');
+    });
+
+    it('shows a source that is not a web address as plain text', function (string $source) {
+        $media = Media::factory()->create(['source' => $source]);
+
+        $html = Livewire::test(Home::class)
+            ->mountAction('editMediaInfo', ['id' => $media->id])
+            ->html();
+
+        expect($html)->toContain(e($source))
+            ->and($html)->not->toContain('href="'.e($source).'"');
+    })->with(['a note' => 'from my old phone', 'a script' => 'javascript:alert(1)']);
 
     it('syncs tags (replaces, not appends)', function () {
         $media = Media::factory()->create();

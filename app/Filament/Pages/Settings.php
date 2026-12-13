@@ -46,6 +46,7 @@ class Settings extends Page implements HasForms
             'ytdlp_extra_args' => $settings->ytdlp_extra_args ?? '',
             'ytdlp_schedule_time' => $settings->ytdlp_schedule_time,
             'deno_schedule_time' => $settings->deno_schedule_time ?? null,
+            'gallerydl_schedule_time' => $settings->gallerydl_schedule_time ?? null,
             'duplicates_schedule_time' => $settings->duplicates_schedule_time,
             'storage_cleanup_schedule_time' => $settings->storage_cleanup_schedule_time ?? null,
             'database_backup_schedule_time' => $settings->database_backup_schedule_time ?? null,
@@ -66,6 +67,7 @@ class Settings extends Page implements HasForms
         foreach ($days as $day) {
             $data["ytdlp_day_{$day}"] = in_array($day, $settings->ytdlp_schedule_days ?? []);
             $data["deno_day_{$day}"] = in_array($day, $settings->deno_schedule_days ?? []);
+            $data["gallerydl_day_{$day}"] = in_array($day, $settings->gallerydl_schedule_days ?? []);
             $data["duplicates_day_{$day}"] = in_array($day, $settings->duplicates_schedule_days ?? []);
             $data["storage_day_{$day}"] = in_array($day, $settings->storage_cleanup_schedule_days ?? []);
             $data["backup_day_{$day}"] = in_array($day, $settings->database_backup_schedule_days ?? []);
@@ -165,6 +167,34 @@ class Settings extends Page implements HasForms
             $result = $service->updateDeno();
             if ($result) {
                 Notification::make()->title('Deno is up to date')->success()->send();
+            } else {
+                Notification::make()->title('Update check failed')->warning()->send();
+            }
+        } catch (\Exception $e) {
+            Notification::make()->title('Error')->body($e->getMessage())->danger()->send();
+        }
+    }
+
+    // gallery-dl methods
+    public function saveGalleryDlSchedule(): void
+    {
+        $days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        $settings = app(MaintenanceSettings::class);
+
+        $settings->gallerydl_schedule_days = array_values(array_filter($days, fn ($day) => $this->data["gallerydl_day_{$day}"] ?? false));
+        $settings->gallerydl_schedule_time = $this->data['gallerydl_schedule_time'] ?? null;
+        $settings->save();
+
+        Notification::make()->title('gallery-dl schedule saved')->success()->send();
+    }
+
+    public function runGalleryDlUpdate(): void
+    {
+        try {
+            $service = app(MaintenanceService::class);
+            $result = $service->updateGalleryDl();
+            if ($result) {
+                Notification::make()->title('gallery-dl is up to date')->success()->send();
             } else {
                 Notification::make()->title('Update check failed')->warning()->send();
             }
@@ -478,7 +508,8 @@ class Settings extends Page implements HasForms
                     ->send();
             }
 
-            // Show warning for records without source URLs
+            // Show warning for records with neither their file here nor a
+            // web address to download it from again
             $noSource = $results['no_source'] ?? [];
             if (! empty($noSource)) {
                 $count = count($noSource);
@@ -488,8 +519,8 @@ class Settings extends Page implements HasForms
                 }
 
                 Notification::make()
-                    ->title("Skipped {$count} records without source URLs")
-                    ->body("The following records were not imported because they have no source URL and cannot be re-downloaded: {$recordList}")
+                    ->title("Skipped {$count} records that can't be brought back")
+                    ->body("These records were not imported: their files aren't here, and they have no web address to download them from again: {$recordList}")
                     ->warning()
                     ->persistent()
                     ->send();

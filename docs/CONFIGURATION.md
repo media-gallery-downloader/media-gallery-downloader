@@ -1,7 +1,8 @@
 # Configuration
 
 Configuring a running instance: editing media, tags, sites (cookies and
-per-site arguments), yt-dlp behaviour, filenames, and playback/re-encoding. See also
+per-site arguments), yt-dlp behaviour, galleries and images, filenames, and
+playback/re-encoding. See also
 [Bulk Import](BULK_IMPORT.md); for install and deployment see
 [Deployment](DEPLOYMENT.md).
 
@@ -12,7 +13,8 @@ Each gallery thumbnail has an info (ⓘ) button that opens an **edit** modal:
 - **Title** — the media's display name. Editing it does **not** rename the file
   on disk or change its URL (that stays `<title>-<timestamp>.<ext>` from when it
   was downloaded); only the shown title changes.
-- **Source** — where the item came from (a URL or a note).
+- **Source** — where the item came from (a URL or a note). A web address shows
+  as a link that opens in a new tab; press **Edit** beside it to change it.
 - **Tags** — type to search existing tags or add a new one; recently-used tags
   are suggested. An item can carry any number of tags.
 
@@ -175,6 +177,77 @@ site's own arguments in Settings → Sites):
 
 For a complete list of available options, see the [yt-dlp documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options).
 
+## Galleries and Images
+
+Every URL is first shown to [gallery-dl](https://codeberg.org/mikf/gallery-dl),
+which knows the image sites (Imgur, Reddit and many more). What happens next
+depends on what it finds:
+
+- **A site gallery-dl doesn't support**: yt-dlp downloads it, as before.
+- **A post with one video**: yt-dlp downloads it, as before.
+- **A post with one image**: it is saved as an image.
+- **A post with several items** (an Imgur album, a Reddit gallery): it is saved
+  as an **album**, one tile in the gallery. Videos in the post stay in the
+  album as items of their own.
+- **A collection** (a subreddit, a user's page, a search or tag page): it is
+  refused with a message, because mgd downloads single posts. A refused URL is
+  not retried.
+
+A post that links to other posts, such as a Reddit post linking an Imgur album,
+gets the linked posts' images and videos too, each fetched with its own site's
+settings (cookies, proxy). Up to 20 linked posts are followed. A linked post
+that can't be read leaves the album partly saved, and a retry tries it again;
+when it was all the post had, the download fails with its reason. Links to
+collections and to sites gallery-dl doesn't support are left out.
+
+When gallery-dl supports a site but fails, the download fails; it is not
+handed to yt-dlp instead. It then retries like any other failed download.
+Uploads and bulk import still take videos only.
+
+Images are kept as JPEG, PNG, GIF, WebP, AVIF or BMP, judged by what the file
+contains rather than its name. Anything else, SVG included, is not saved; in an
+album it counts as a missing item.
+
+### Albums
+
+An album tile shows its first item and a count badge: `▣ 12` for twelve items,
+`▶ 2` when two of them are videos, and `▣ 10/12` when two items could not be
+saved. Click the tile to step through the album with the arrows, the ← and →
+keys, a swipe, or the strip of thumbnails along the bottom.
+
+- A partly saved album keeps what it saved. Downloading the post again (a
+  retry, or the same URL pasted again) fetches only the missing items. A
+  complete album is reported as already downloaded.
+- A middle click opens the album's first item on a page of its own, with the
+  same arrows, ← and → keys and thumbnail strip to step through the album.
+- The tile's info (ⓘ) button edits the album's title, source (the post it came
+  from) and tags. Tags and search apply to the album, not to its items.
+- The tile's menu (☰) → **Delete** removes the album with all of its items and
+  their files.
+
+### gallery-dl Settings
+
+gallery-dl runs with its own defaults plus a few per-site settings built into
+mgd:
+
+- **Reddit**: `api: rest`, `ciphers: chrome` and `tls12: false`; without them
+  Reddit refuses gallery-dl's requests. Reddit also needs a logged-in session:
+  add your Reddit cookies to the Reddit site in **Settings → Sites** (see
+  [Sites](#sites-cookies-and-per-site-arguments)).
+
+gallery-dl uses the matching site's cookies, as yt-dlp does. Of the yt-dlp
+arguments (global, per-site and one-off), these also apply to gallery-dl:
+`--proxy`, `--source-address`, `-4`/`--force-ipv4`, `-6`/`--force-ipv6` and
+`--limit-rate`. The other yt-dlp options don't.
+
+### Keeping gallery-dl Current
+
+As with yt-dlp and Deno, the **Stats** page's System Health section shows the
+installed gallery-dl and an **Update Now** button when a newer release is out,
+and **Settings → Maintenance** can update it on a schedule. An update replaces
+the installed copy only when its checksum matches the one PyPI publishes and it
+runs here.
+
 ## Failed Downloads & Retries
 
 Downloads that fail are recorded on the **Logs** page, and a red badge on its
@@ -292,10 +365,9 @@ docker compose exec app php artisan media:encoders
 Then enable your GPU:
 
 - **Intel / AMD (VAAPI):** use the `latest-vaapi` image tag (it bundles VAAPI
-  drivers for both Intel and AMD) and pass `/dev/dri` into the container via your
-  compose (the homelab stacks ship a `docker-compose.override.yml.example`). Then
-  run with `--accel=vaapi`. The render node (default `/dev/dri/renderD128`) is set
-  by `MGD_VAAPI_DEVICE`.
+  drivers for both Intel and AMD) and pass `/dev/dri` into the container in
+  your compose file. Then run with `--accel=vaapi`. The render node (default
+  `/dev/dri/renderD128`) is set by `MGD_VAAPI_DEVICE`.
 - **NVIDIA (NVENC):** works on the plain image — `ffmpeg`'s `*_nvenc` encoders
   load the host driver at runtime via the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
   Add the toolkit on the host + a GPU reservation in compose, then `--accel=nvenc`.

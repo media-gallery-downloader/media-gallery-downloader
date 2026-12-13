@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Handles media-related maintenance tasks like thumbnail regeneration,
- * failed download retry, and yt-dlp/Deno updates.
+ * failed download retry, and yt-dlp/Deno/gallery-dl updates.
  */
 class MediaMaintenanceService extends BaseMaintenanceService
 {
@@ -45,7 +45,19 @@ class MediaMaintenanceService extends BaseMaintenanceService
     }
 
     /**
-     * Generate thumbnails for videos/gifs that are missing them
+     * Update gallery-dl
+     */
+    public function updateGalleryDl(): bool
+    {
+        $result = $this->updaterService->checkAndUpdateGalleryDl();
+        Cache::put('last_gallerydl_update', now());
+        $this->sendNotification('gallery-dl Update', $result ? 'gallery-dl is up to date.' : 'gallery-dl update failed.', $result);
+
+        return $result;
+    }
+
+    /**
+     * Generate thumbnails for videos and images that are missing them
      */
     public function regenerateThumbnails(): array
     {
@@ -55,10 +67,10 @@ class MediaMaintenanceService extends BaseMaintenanceService
             'failed' => 0,
         ];
 
-        // Only get video/gif media items that are missing thumbnails
+        // Only get video/image media items that are missing thumbnails
         $mediaItems = Media::where(function ($query) {
             $query->where('mime_type', 'like', 'video/%')
-                ->orWhere('mime_type', '=', 'image/gif');
+                ->orWhere('mime_type', 'like', 'image/%');
         })
             ->whereNull('thumbnail_path')
             ->get();

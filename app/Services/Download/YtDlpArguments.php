@@ -6,6 +6,7 @@ use App\Models\Site;
 use App\Services\Sites\SiteCookieCopy;
 use App\Services\Sites\SiteResolver;
 use App\Settings\MaintenanceSettings;
+use App\Support\CommandSecrets;
 use Closure;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
@@ -150,8 +151,42 @@ class YtDlpArguments
      */
     public function validate(array $args): void
     {
+        $this->check($args);
+    }
+
+    /**
+     * The values of the network options in the user-supplied arguments for
+     * $url (the same layers extraArguments() merges), checked the same way.
+     * gallery-dl gets them too, so both programs reach a site the same way.
+     *
+     * @return array{proxy: ?string, source_address: ?string, ratelimit: ?int}
+     *
+     * @throws InvalidYtDlpArgumentsException
+     */
+    public function networkOptions(string $url, ?DownloadOptions $options = null): array
+    {
+        $report = $this->check(self::merge($this->layers($url, $options ?? DownloadOptions::none())));
+        $network = $report['network'] ?? [];
+
+        return [
+            'proxy' => is_string($network['proxy'] ?? null) ? $network['proxy'] : null,
+            'source_address' => is_string($network['source_address'] ?? null) ? $network['source_address'] : null,
+            'ratelimit' => is_int($network['ratelimit'] ?? null) ? $network['ratelimit'] : null,
+        ];
+    }
+
+    /**
+     * Validate $args and return the helper's report (null for no arguments).
+     *
+     * @param  list<string>  $args
+     * @return array{changed: list<string>, positional: list<string>, aliases: list<string>, used: list<array<mixed>>, network: array<mixed>}|null
+     *
+     * @throws InvalidYtDlpArgumentsException
+     */
+    private function check(array $args): ?array
+    {
         if ($args === []) {
-            return;
+            return null;
         }
 
         $report = $this->inspect($args);
@@ -186,6 +221,8 @@ class YtDlpArguments
         if ($violations !== []) {
             throw InvalidYtDlpArgumentsException::notAllowed($violations);
         }
+
+        return $report;
     }
 
     /**
@@ -282,7 +319,7 @@ class YtDlpArguments
      * Ask yt-dlp's option parser, through the helper script, what $args do.
      *
      * @param  non-empty-list<string>  $args
-     * @return array{changed: list<string>, positional: list<string>, aliases: list<string>, used: list<array<mixed>>}
+     * @return array{changed: list<string>, positional: list<string>, aliases: list<string>, used: list<array<mixed>>, network: array<mixed>}
      *
      * @throws InvalidYtDlpArgumentsException
      */
@@ -293,22 +330,24 @@ class YtDlpArguments
         // environment variables.
         $command = ['python3', '-I', resource_path('python/inspect_ytdlp_args.py'), '--', ...$args];
 
+        // Reasons below are told with the arguments' secrets hidden (the
+        // arguments follow "--" in $command, so redact against $args).
         try {
             $process = ($this->processFactory)($command);
             $process->setTimeout(self::HELPER_TIMEOUT_SECONDS);
             $process->run();
         } catch (Throwable $e) {
-            throw InvalidYtDlpArgumentsException::uncheckable($e->getMessage());
+            throw InvalidYtDlpArgumentsException::uncheckable(CommandSecrets::redact($e->getMessage(), $args));
         }
 
         $report = json_decode(trim($process->getOutput()), true);
 
         if (! is_array($report)) {
-            throw InvalidYtDlpArgumentsException::uncheckable(self::describeFailure($process));
+            throw InvalidYtDlpArgumentsException::uncheckable(CommandSecrets::redact(self::describeFailure($process), $args));
         }
 
         if (($report['ok'] ?? null) !== true) {
-            $error = is_string($report['error'] ?? null) ? $report['error'] : self::describeFailure($process);
+            $error = CommandSecrets::redact(is_string($report['error'] ?? null) ? $report['error'] : self::describeFailure($process), $args);
 
             throw ($report['error_type'] ?? null) === 'invalid_arguments'
                 ? InvalidYtDlpArgumentsException::rejectedByYtDlp($error)
@@ -316,7 +355,7 @@ class YtDlpArguments
         }
 
         if (! $process->isSuccessful()) {
-            throw InvalidYtDlpArgumentsException::uncheckable(self::describeFailure($process));
+            throw InvalidYtDlpArgumentsException::uncheckable(CommandSecrets::redact(self::describeFailure($process), $args));
         }
 
         foreach (['changed', 'positional', 'aliases'] as $key) {
@@ -330,6 +369,7 @@ class YtDlpArguments
             'positional' => $report['positional'],
             'aliases' => $report['aliases'],
             'used' => is_array($report['used'] ?? null) ? array_values(array_filter($report['used'], 'is_array')) : [],
+            'network' => is_array($report['network'] ?? null) ? $report['network'] : [],
         ];
     }
 

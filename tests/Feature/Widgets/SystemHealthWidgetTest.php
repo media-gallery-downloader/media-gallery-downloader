@@ -1,8 +1,11 @@
 <?php
 
 use App\Filament\Widgets\SystemHealthWidget;
+use App\Services\GalleryDl\GalleryDl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Symfony\Component\Process\Process;
 
 uses(RefreshDatabase::class);
 
@@ -62,6 +65,39 @@ describe('SystemHealthWidget', function () {
         expect($data['deno'])->toHaveKey('current_version');
         expect($data['deno'])->toHaveKey('latest_version');
         expect($data['deno'])->toHaveKey('is_up_to_date');
+    });
+
+    it('shows the gallery-dl card', function () {
+        Livewire::test(SystemHealthWidget::class)
+            ->set('galleryDlData', [
+                'installed' => true,
+                'current_version' => '1.32.22',
+                'latest_version' => '1.32.23',
+                'is_up_to_date' => false,
+            ])
+            ->assertSee('gallery-dl')
+            ->assertSee('Version: 1.32.22')
+            ->assertSee('Latest: 1.32.23')
+            ->assertSeeHtml('wire:click="updateGalleryDl"');
+    });
+
+    it('reads the gallery-dl version and the latest release', function () {
+        Http::fake(['pypi.org/pypi/gallery-dl/json' => Http::response([
+            'info' => ['version' => '1.32.22'],
+            'urls' => [['packagetype' => 'bdist_wheel', 'url' => 'https://files.example/g.whl', 'digests' => ['sha256' => 'x']]],
+        ])]);
+        app()->instance(GalleryDl::class, new GalleryDl(
+            fn (array $command): Process => new Process([PHP_BINARY, '-r', 'echo "1.32.22\n";'])
+        ));
+
+        $widget = Livewire::test(SystemHealthWidget::class)->call('loadGalleryDlData');
+
+        expect($widget->get('galleryDlData'))->toBe([
+            'installed' => true,
+            'current_version' => '1.32.22',
+            'latest_version' => '1.32.22',
+            'is_up_to_date' => true,
+        ]);
     });
 
     it('returns php info structure', function () {
