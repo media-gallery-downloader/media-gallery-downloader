@@ -605,7 +605,7 @@ class Settings extends Page implements HasForms
 
                     Forms\Components\TagsInput::make('caption_languages')
                         ->label('Caption languages')
-                        ->helperText(new HtmlString('Language codes such as <code>en</code>, <code>de</code> or <code>pt-BR</code>, in order of preference; drag to reorder. A video gets the uploader\'s captions in each language, or else the site\'s own (speech-to-text, machine translation). <code>en</code> also takes regional ones such as <code>en-GB</code>. YouTube often refuses machine translations; a refused one is skipped.'))
+                        ->helperText(new HtmlString('Language codes such as <code>en</code>, <code>de</code> or <code>pt-BR</code>, in order of preference; drag to reorder. Use the two-letter <a href="https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes" target="_blank" class="text-primary-600 dark:text-primary-400 underline hover:no-underline">language codes</a>, with a <a href="https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2" target="_blank" class="text-primary-600 dark:text-primary-400 underline hover:no-underline">country code</a> after a hyphen for a region. A video gets the uploader\'s captions in each language, or else the site\'s own (speech-to-text, machine translation). <code>en</code> also takes regional ones such as <code>en-GB</code>. YouTube often refuses machine translations; a refused one is skipped.'))
                         ->placeholder('Add a language code')
                         ->reorderable()
                         ->columnSpanFull(),

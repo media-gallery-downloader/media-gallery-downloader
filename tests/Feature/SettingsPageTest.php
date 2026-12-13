@@ -472,6 +472,12 @@ describe('Settings Page - captions', function () {
             ->assertSee('Caption languages');
     });
 
+    it('links to lists of the language and region codes to use', function () {
+        Livewire::test(Settings::class)
+            ->assertSeeHtml('href="https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes"')
+            ->assertSeeHtml('href="https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2"');
+    });
+
     it('saves the caption languages in their order, and both options', function () {
         Livewire::test(Settings::class)
             ->set('data.caption_languages', ['de', ' en ', 'pt-BR'])

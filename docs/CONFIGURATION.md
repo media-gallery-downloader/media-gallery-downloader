@@ -268,11 +268,15 @@ My Day at the Zoo-1749134400.de-orig.vtt
   video gets the uploader's captions, or else the site's own: its
   speech-to-text, or a machine translation of it. `en` also takes regional
   captions such as `en-GB`, and TikTok's `eng-US`; `pt-BR` takes only
-  Brazilian Portuguese.
+  Brazilian Portuguese. Use the two-letter [language codes][iso-639], with a
+  [country code][iso-3166] after a hyphen for a region.
 - **Also keep captions in the video's own language** adds the language the
   video is in, so a German video brings back German as well as English. On
   YouTube that is the uploader's German captions, or else YouTube's own German
   speech-to-text (`de-orig`).
+
+[iso-639]: https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes
+[iso-3166]: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2
 
 A caption the site refuses is logged and skipped, and the video is kept
 without it. YouTube often refuses machine translations with "HTTP Error 429".
