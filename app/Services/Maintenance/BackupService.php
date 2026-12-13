@@ -416,21 +416,27 @@ class BackupService extends BaseMaintenanceService
     {
         $result = ['imported' => 0, 'skipped' => 0, 'queued' => 0, 'no_source' => null, 'duplicate' => null];
 
-        // Skip records without source URL - they can't be re-downloaded
-        if (empty($record['source'])) {
+        // A record comes back when its file is here, or when its source is a
+        // web address to download the file from again. An upload ("local") or
+        // a bulk import ("import") whose file is gone has neither: it is
+        // listed, not added as an item with nothing behind it.
+        $source = (string) ($record['source'] ?? '');
+        $downloadable = preg_match('#^https?://#i', $source) === 1;
+        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
+
+        if (! $fileExists && ! $downloadable) {
             $result['no_source'] = $record['name'] ?? 'Unknown';
 
             return $result;
         }
 
-        // Check if record already exists (by name + size, or by source URL)
+        // Check if record already exists: by name + size, or by its web
+        // address. Every upload's source is "local", so that one matches
+        // nothing by itself.
         $existing = Media::where(function ($query) use ($record) {
             $query->where('name', $record['name'])
                 ->where('size', $record['size']);
-        })->orWhere(function ($query) use ($record) {
-            // $record['source'] is guaranteed non-empty here (checked above).
-            $query->where('source', $record['source']);
-        })->first();
+        })->when($downloadable, fn ($query) => $query->orWhere('source', $source))->first();
 
         if ($existing) {
             $result['duplicate'] = $record['name'] ?? 'Unknown';
@@ -447,7 +453,8 @@ class BackupService extends BaseMaintenanceService
             'file_name' => $record['file_name'] ?? null,
             'path' => $record['path'] ?? null,
             'url' => $record['url'] ?? null,
-            'source' => $record['source'],
+            // The column needs a value; a file with no source is a local one.
+            'source' => $source !== '' ? $source : 'local',
             'thumbnail_path' => null,
             'album_id' => $albumId,
             'position' => $albumId !== null && isset($record['position']) ? (int) $record['position'] : null,
@@ -461,9 +468,6 @@ class BackupService extends BaseMaintenanceService
             $media->attachTags($tags);
         }
 
-        // Check if file exists locally
-        $fileExists = ! empty($record['path']) && Storage::disk('public')->exists($record['path']);
-
         if ($fileExists) {
             // Regenerate thumbnail if needed
             if ($media->needsThumbnail()) {
@@ -473,8 +477,7 @@ class BackupService extends BaseMaintenanceService
                 }
             }
         } else {
-            // No local file, but $record['source'] is guaranteed (checked above):
-            // queue it for re-download.
+            // No local file, but a web address to fetch it from (checked above).
             ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
             $result['queued'] = 1;
         }

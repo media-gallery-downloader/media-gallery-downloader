@@ -38,9 +38,13 @@ To restore your media database from a backup:
 - **Existing records** with the same name and size, or the same source URL, are
   skipped (no duplicates created), so restoring a backup twice adds nothing
   the second time
-- **Records without source URLs** are skipped (they cannot be re-downloaded)
-- **Records with source URLs** but missing local files are queued for automatic re-download
-- **Records with existing files** have their thumbnails regenerated
+- **Records whose files are here** are restored, and their thumbnails
+  regenerated
+- **Records whose files are missing** are queued to download again from their
+  source URL
+- **Records with neither**, such as an upload or a bulk import whose file is
+  gone, are skipped and listed after the restore: there is nothing to download
+  them from
 - **Albums** come back with their items in order; when the album is already
   here (the same post), the restored items join it
 - **Tags** come back on the albums and media the restore adds; albums and media

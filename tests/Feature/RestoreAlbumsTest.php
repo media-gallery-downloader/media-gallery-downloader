@@ -4,6 +4,7 @@ use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
 use App\Models\Media;
 use App\Services\Maintenance\BackupService;
+use App\Services\ThumbnailService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
@@ -182,4 +183,52 @@ it('leaves the tags of media that is already here as they are', function () {
 
     expect($result['duplicates'])->toBe(['A video'])
         ->and($existing->fresh()->tags->pluck('name')->all())->toBe(['mine']);
+});
+
+it('skips an upload or import whose file is gone, with nothing to download it from', function () {
+    $content = sqliteBackup($this->backupDir, [
+        backupMediaRow(30, 'An upload', 'video/mp4', 'local'),
+        backupMediaRow(31, 'An import', 'video/mp4', 'import'),
+        backupMediaRow(32, 'No source at all', 'video/mp4', ''),
+    ]);
+
+    $result = app(BackupService::class)->restoreFromBackup($content);
+
+    expect($result['imported'])->toBe(0)
+        ->and($result['queued'])->toBe(0)
+        ->and($result['no_source'])->toBe(['An upload', 'An import', 'No source at all'])
+        ->and(Media::count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('restores an upload or a record without a source when its file is here', function () {
+    $this->mock(ThumbnailService::class)->shouldReceive('generateThumbnail')->andReturn(null);
+    Storage::disk('public')->put('media/f30', 'video bytes');
+    Storage::disk('public')->put('media/f32', 'video bytes');
+    $content = sqliteBackup($this->backupDir, [
+        backupMediaRow(30, 'An upload', 'video/mp4', 'local'),
+        backupMediaRow(32, 'No source at all', 'video/mp4', ''),
+    ]);
+
+    $result = app(BackupService::class)->restoreFromBackup($content);
+
+    expect($result['imported'])->toBe(2)
+        ->and($result['no_source'])->toBe([])
+        ->and(Media::where('name', 'An upload')->sole()->source)->toBe('local')
+        ->and(Media::where('name', 'No source at all')->sole()->source)->toBe('local');
+    Queue::assertNothingPushed();
+});
+
+it('does not take one upload for another because both are local', function () {
+    $this->mock(ThumbnailService::class)->shouldReceive('generateThumbnail')->andReturn(null);
+    Media::factory()->create(['name' => 'Another upload', 'size' => 999, 'source' => 'local']);
+    Storage::disk('public')->put('media/f30', 'video bytes');
+    $content = sqliteBackup($this->backupDir, [
+        backupMediaRow(30, 'An upload', 'video/mp4', 'local'),
+    ]);
+
+    $result = app(BackupService::class)->restoreFromBackup($content);
+
+    expect($result['imported'])->toBe(1)
+        ->and($result['duplicates'])->toBe([]);
 });

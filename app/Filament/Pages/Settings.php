@@ -508,7 +508,8 @@ class Settings extends Page implements HasForms
                     ->send();
             }
 
-            // Show warning for records without source URLs
+            // Show warning for records with neither their file here nor a
+            // web address to download it from again
             $noSource = $results['no_source'] ?? [];
             if (! empty($noSource)) {
                 $count = count($noSource);
@@ -518,8 +519,8 @@ class Settings extends Page implements HasForms
                 }
 
                 Notification::make()
-                    ->title("Skipped {$count} records without source URLs")
-                    ->body("The following records were not imported because they have no source URL and cannot be re-downloaded: {$recordList}")
+                    ->title("Skipped {$count} records that can't be brought back")
+                    ->body("These records were not imported: their files aren't here, and they have no web address to download them from again: {$recordList}")
                     ->warning()
                     ->persistent()
                     ->send();
