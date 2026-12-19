@@ -13,7 +13,7 @@
         "bump-version": "./scripts/bump-version.sh"
     },
     "imports": {
-        "vite": "npm:vite@^8.4.2",
+        "vite": "npm:vite@^8.4.4",
         "laravel-vite-plugin": "npm:laravel-vite-plugin@^3.2.1",
         "tailwindcss": "npm:tailwindcss@^4.3.5",
         "@tailwindcss/vite": "npm:@tailwindcss/vite@^4.3.5",
