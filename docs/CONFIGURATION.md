@@ -69,7 +69,8 @@ are deleted too.
 
 **Note**: Cookies expire over time. If downloads from a site start failing with
 an authentication / login error, export fresh cookies and paste them into the
-site again.
+site again. For Reddit, which only says "You've been blocked by network
+security", the error also says when the login expired.
 
 **Upgrading from a single cookies file**: earlier versions sent one
 `cookies.txt` to every site (`YTDLP_COOKIES_FILE`, default

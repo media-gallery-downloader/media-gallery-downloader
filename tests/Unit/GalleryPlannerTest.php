@@ -202,6 +202,19 @@ describe('GalleryPlanner', function () {
         }
     });
 
+    it('says when the site\'s login has expired', function () {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('Reddit', ['reddit.com'])->storeCookies(".reddit.com\tTRUE\t/\tTRUE\t1796688000\treddit_session\tx\n");
+        fakeGalleryDlProcesses([['stdout' => galleryDlFixture('aborted')]]);
+
+        try {
+            expect(fn () => planFor('https://www.reddit.com/r/a/comments/1/b/', $this->workDir))
+                ->toThrow(GalleryDlException::class, "You've been blocked by network security. The Reddit site's login expired on December 8, 2026. Paste fresh cookies");
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    });
+
     it('passes the yt-dlp proxy to gallery-dl', function () {
         $settings = app(MaintenanceSettings::class);
         $settings->ytdlp_extra_args = '--proxy http://p:3128';

@@ -403,6 +403,19 @@ describe('YtDlpDownloadHandler error parsing', function () {
             ->toContain('Settings → Sites');
     });
 
+    it('says when the Reddit login has expired instead of asking for cookies', function () {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('Reddit', ['reddit.com'])->storeCookies(".reddit.com\tTRUE\t/\tTRUE\t1796688000\treddit_session\tx\n");
+        $raw = 'ERROR: [Reddit] 1txiqwi: Account authentication is required. Use --cookies, ...';
+
+        try {
+            expect(callYtDlpHandler('parseError', $raw, '', 'https://www.reddit.com/r/a/comments/1txiqwi/b/'))
+                ->toStartWith('The Reddit site\'s login expired on December 8, 2026.');
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    });
+
     it('maps "authentication is required" to a hint about the site\'s cookies', function () {
         $raw = 'ERROR: [instagram] C1x2y3: Account authentication is required. Use --cookies, ...';
 

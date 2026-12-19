@@ -3,6 +3,7 @@
 namespace App\Services\Download;
 
 use App\Models\Media;
+use App\Services\Sites\RedditLogin;
 use App\Services\Sites\SiteCookieCopy;
 use App\Services\Sites\SiteResolver;
 use App\Support\CommandSecrets;
@@ -316,6 +317,10 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // browser, added to the site in Settings → Sites. Reddit also needs
         // browser impersonation, so name both at once.
         if (str_contains($errorOutput, 'authentication is required') || str_contains($errorOutput, 'Account authentication')) {
+            if (($expiredLogin = RedditLogin::expiredHint($settingsUrl)) !== null) {
+                return $expiredLogin;
+            }
+
             if (stripos($errorOutput, '[reddit]') !== false) {
                 return 'Reddit needs a logged-in account and a browser-like connection: in Settings → Sites, give the Reddit site cookies from a logged-in Reddit account and add --impersonate firefox to its arguments.'.$noCookiesHint;
             }
