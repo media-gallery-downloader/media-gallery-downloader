@@ -3,8 +3,9 @@
     Psalm is used here for TAINT ANALYSIS ONLY (security SAST), not as a second
     type-checker; PHPStan/Larastan already covers types via "composer lint".
     Run locally with the taint-analysis flag (see .github/workflows/psalm.yml).
-    errorLevel is intentionally loose (8); taint mode ignores ordinary type
-    issues and only reports tainted-input flows (SQLi / XSS / path traversal...).
+    errorLevel is intentionally loose (8), so ordinary type issues are only
+    informational and stay out of the report, which leaves tainted-input flows
+    (SQLi / XSS / path traversal...).
 -->
 <psalm
     errorLevel="8"
@@ -26,4 +27,9 @@
     <plugins>
         <pluginClass class="Psalm\LaravelPlugin\Plugin"/>
     </plugins>
+
+    <issueHandlers>
+        <!-- Style, not security, and an error at every errorLevel. -->
+        <MissingOverrideAttribute errorLevel="suppress"/>
+    </issueHandlers>
 </psalm>

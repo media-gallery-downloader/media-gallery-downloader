@@ -133,6 +133,8 @@ The application will automatically:
 > See [Using a Reverse Proxy](docs/DEPLOYMENT.md#using-a-reverse-proxy-recommended-for-production)
 > for a starting point.
 
+To report a vulnerability, see the [security policy](SECURITY.md).
+
 ## Documentation
 
 - **[Deployment](docs/DEPLOYMENT.md)** — production setup, environment variables, reverse proxy, updating.
