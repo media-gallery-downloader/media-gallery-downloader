@@ -475,8 +475,8 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                                                 @click.stop.prevent="
                                                     cardMenuOpen = false;
                                                     const link = document.createElement('a');
-                                                    link.href = '{{ $item->url }}';
-                                                    link.download = '{{ $item->file_name }}';
+                                                    link.href = {{ Js::from($item->url) }};
+                                                    link.download = {{ Js::from($item->file_name) }};
                                                     link.style.display = 'none';
                                                     document.body.appendChild(link);
                                                     link.click();
