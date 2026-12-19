@@ -68,6 +68,17 @@ jobs:
       - name: Run migrations
         run: php artisan migrate --force
 
+      # The tests of the yt-dlp option checker are skipped without yt-dlp. Use
+      # the version the image ships, which the reviewed option snapshot matches.
+      - name: Install yt-dlp
+        run: |
+          version=$(sed -n 's/^ARG YTDLP_VERSION=//p' .docker/Dockerfile)
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${version}/yt-dlp" \
+            -o /usr/local/bin/yt-dlp
+          chmod a+rx /usr/local/bin/yt-dlp
+          yt-dlp --version
+
       - name: Run tests
         run: php artisan test --parallel
 
