@@ -299,6 +299,39 @@ describe('Logs Page - System Logs', function () {
 
         expect($content)->toBe('File not found.');
     });
+
+    it('opens only the files it lists', function () {
+        // The selected name comes from the browser, which can send any text.
+        $outside = 'mgd-outside-logs-'.uniqid().'.txt';
+        File::put(storage_path('app/temp/'.$outside), 'not a log');
+
+        try {
+            $page = Livewire::test(Logs::class)->set('data.log_file', '../app/temp/'.$outside);
+
+            $page->assertSet('data.log_content', 'File not found.');
+            $page->callFormComponentAction('refreshAction', 'refresh')
+                ->assertSet('data.log_content', 'File not found.')
+                ->callFormComponentAction('downloadAction', 'download')
+                ->assertNoFileDownloaded();
+        } finally {
+            File::delete(storage_path('app/temp/'.$outside));
+        }
+    });
+
+    it('shows and downloads a log it lists', function () {
+        $log = 'mgd-listed-'.uniqid().'.log';
+        File::put(storage_path('logs/'.$log), 'a log line');
+
+        try {
+            Livewire::test(Logs::class)
+                ->set('data.log_file', $log)
+                ->assertSet('data.log_content', 'a log line')
+                ->callFormComponentAction('downloadAction', 'download')
+                ->assertFileDownloaded($log);
+        } finally {
+            File::delete(storage_path('logs/'.$log));
+        }
+    });
 });
 
 describe('Logs Page - one-off arguments', function () {

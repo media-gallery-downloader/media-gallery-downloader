@@ -79,6 +79,29 @@ describe('MediaFilename::build', function () {
     });
 });
 
+describe('MediaFilename::extensionFor', function () {
+    it('keeps the extension of a video or a kept image format', function (string $file, string $mimeType, string $extension) {
+        expect(MediaFilename::extensionFor($file, $mimeType))->toBe($extension);
+    })->with([
+        ['/tmp/clip.mkv', 'video/x-matroska', 'mkv'],
+        ['/tmp/clip.mov', 'video/mp4', 'mov'],
+        ['/tmp/clip.ts', 'video/mp2t', 'ts'],
+        ['/tmp/photo.jpeg', 'image/jpeg', 'jpeg'],
+        ['/tmp/photo.bmp', 'image/bmp', 'bmp'],
+    ]);
+
+    it('replaces any other extension with the one of the type', function (string $file, string $mimeType, string $extension) {
+        expect(MediaFilename::extensionFor($file, $mimeType))->toBe($extension);
+    })->with([
+        'php' => ['/tmp/clip.php', 'video/mp4', 'mp4'],
+        'php in capitals' => ['/tmp/clip.PHP', 'video/mp4', 'mp4'],
+        'html' => ['/tmp/photo.html', 'image/jpeg', 'jpg'],
+        'svg' => ['/tmp/photo.svg', 'image/png', 'png'],
+        'unknown' => ['/tmp/clip.phtml', 'video/webm', 'webm'],
+        'none' => ['/tmp/clip', 'video/mp4', 'mp4'],
+    ]);
+});
+
 describe('MediaFilename::thumbnailName', function () {
     it('derives <base>_thumb.jpg from the video filename', function () {
         expect(MediaFilename::thumbnailName('My Day at the Zoo-1749134400.mkv'))

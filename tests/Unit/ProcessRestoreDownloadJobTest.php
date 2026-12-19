@@ -178,6 +178,34 @@ describe('ProcessRestoreDownloadJob images', function () {
             ->and(glob(storage_path('app/temp/gallerydl_restore_*')))->toBe([]);
     });
 
+    it('never restores an image as a file the web server would run', function () {
+        app()->instance(GalleryDl::class, new class extends GalleryDl
+        {
+            public function listPost(string $url, GalleryDlRunOptions $options, string $workingDirectory): GalleryDlPost
+            {
+                return GalleryDlPost::fromJson(galleryDlFixture('imgur-single-image'), $url);
+            }
+
+            public function download(string $url, array $items, string $directory, GalleryDlRunOptions $options, ?callable $onFile = null): string
+            {
+                // Listed as a JPEG, but named otherwise once it is fetched.
+                file_put_contents(sprintf('%s/item_%04d.php', $directory, $items[0]->index), '<?php echo "ran";');
+
+                return '';
+            }
+        });
+        $media = Media::factory()->create([
+            'mime_type' => 'image/jpeg',
+            'source' => 'https://i.imgur.com/Ab3dE7g.jpg',
+            'path' => 'media/missing.jpg',
+        ]);
+
+        (new ProcessRestoreDownloadJob($media->id))->handle();
+
+        expect(Storage::disk('public')->allFiles('media'))->toHaveCount(1)
+            ->and(Storage::disk('public')->allFiles('media')[0])->toEndWith('.jpg');
+    });
+
     it('re-fetches an image from the page its source points at', function () {
         // An image saved from https://imgur.com/gallery/… : that page only
         // points at the image's own page, which gallery-dl lists instead.
