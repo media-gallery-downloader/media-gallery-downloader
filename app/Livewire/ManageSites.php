@@ -7,6 +7,7 @@ use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpArguments;
 use App\Services\Sites\CookieDomains;
 use App\Services\Sites\InvalidCookiesException;
+use App\Services\Sites\SiteLogin;
 use App\Services\Sites\SiteResolver;
 use Closure;
 use Filament\Forms;
@@ -28,8 +29,8 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 /**
  * Settings → Sites: each site's domains, cookies and yt-dlp arguments.
- * Cookies are write-only here: the table and forms show how many are stored
- * and when, never their values.
+ * Cookies are write-only here: the table and forms show how many are stored,
+ * since when, and when the login expires, never their values.
  */
 class ManageSites extends Component implements HasForms, HasTable
 {
@@ -46,7 +47,8 @@ class ManageSites extends Component implements HasForms, HasTable
                 Tables\Columns\TextColumn::make('name')->weight('medium'),
                 Tables\Columns\TextColumn::make('domains')->badge(),
                 Tables\Columns\TextColumn::make('cookies')
-                    ->state(fn (Site $record): string => self::cookieStatus($record)),
+                    ->state(fn (Site $record): string => self::cookieStatus($record))
+                    ->description(fn (Site $record): ?HtmlString => self::loginStatus($record)),
                 Tables\Columns\TextColumn::make('extra_args')
                     ->label('Arguments')
                     ->fontFamily('mono')
@@ -141,7 +143,8 @@ class ManageSites extends Component implements HasForms, HasTable
                 ->schema([
                     Forms\Components\Placeholder::make('cookies_stored')
                         ->label('Stored')
-                        ->content(fn (): string => $site !== null ? self::cookieStatus($site) : 'None'),
+                        ->content(fn (): string => $site !== null ? self::cookieStatus($site) : 'None')
+                        ->helperText(fn (): ?HtmlString => $site !== null ? self::loginStatus($site) : null),
                     Forms\Components\Textarea::make('cookies_paste')
                         ->label($site?->hasCookies() ? 'Paste new cookies to replace them' : 'Paste cookies')
                         ->rows(4)
@@ -265,5 +268,17 @@ class ManageSites extends Component implements HasForms, HasTable
             Str::plural('cookie', $summary['count']),
             $site->cookies_updated_at?->diffForHumans() ?? 'some time ago',
         );
+    }
+
+    private static function loginStatus(Site $site): ?HtmlString
+    {
+        $login = SiteLogin::status($site);
+        if ($login === null) {
+            return null;
+        }
+
+        return new HtmlString($login['expired']
+            ? '<span class="text-danger-600 dark:text-danger-400">'.e($login['text']).'</span>'
+            : e($login['text']));
     }
 }
