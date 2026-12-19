@@ -11,6 +11,7 @@ on:
     branches: ["master"]
   schedule:
     - cron: "15 3 * * 0" # Weekly on Sunday at 3:15 AM
+  workflow_dispatch: # for example after a merge with [skip ci]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -62,8 +63,10 @@ jobs:
 
       # Psalm is a locked require-dev dependency (vimeo/psalm), so the version
       # is reproducible and Dependabot keeps it current.
+      # Without the show-info flag the report also lists every type issue that
+      # errorLevel hides.
       - name: Run Psalm taint analysis
-        run: vendor/bin/psalm --taint-analysis --no-cache --report=psalm-results.sarif
+        run: vendor/bin/psalm --taint-analysis --no-cache --report-show-info=false --report=psalm-results.sarif
         continue-on-error: true
 
       - name: Upload analysis results to GitHub

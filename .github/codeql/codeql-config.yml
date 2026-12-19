@@ -1,7 +1,8 @@
 name: "CodeQL Config"
 
-# Exclude vendor and published assets from CodeQL analysis
-# These are third-party library files that shouldn't be modified
+# Keeps third-party code out of the CodeQL results. CodeQL runs through
+# GitHub's default setup, which has no workflow file here: it reads this file
+# through the repository property "github-codeql-config-file".
 paths-ignore:
   - "public/vendor/**"
   - "public/js/filament/**"

@@ -454,6 +454,24 @@ normally carries the fix. Its separate security updates follow GitHub's advisory
 database, which can lag behind the Packagist feed `composer audit` reads, so
 don't wait on them.
 
+### Code Scanning
+
+Findings appear under the repository's code scanning alerts. Two scanners
+report there:
+
+- **CodeQL** runs through GitHub's default setup, so it has no workflow file
+  here. It covers JavaScript, TypeScript, Python and the workflow files, but
+  not PHP. The repository property `github-codeql-config-file` points it to
+  `.github/codeql/codeql-config.yml`, which leaves out Filament's published
+  assets.
+- **Psalm** covers the PHP (`.github/workflows/psalm.yml`). It reports only
+  places where input from outside reaches something sensitive, such as a file
+  path or a request; types are PHPStan's job. To run it locally:
+
+  ```bash
+  vendor/bin/psalm --taint-analysis --no-cache
+  ```
+
 ### When yt-dlp Changes
 
 User-supplied yt-dlp arguments are checked with yt-dlp's own option parser
