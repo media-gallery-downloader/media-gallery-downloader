@@ -55,6 +55,40 @@ it('keeps the cookies yt-dlp refreshed', function () {
     expect(file_get_contents($this->site->cookiesPath()))->toBe("# Netscape HTTP Cookie File\n".cookieLine('REFRESHED')."\n");
 });
 
+it('keeps an expired login that yt-dlp dropped, so a failed download can say so', function () {
+    $expired = ".reddit.com\tTRUE\t/\tTRUE\t1796688000\treddit_session\tOLD";
+    $dropped = ".reddit.com\tTRUE\t/\tTRUE\t1796688000\ttheme\tOLD";
+    $kept = ".reddit.com\tTRUE\t/\tTRUE\t9999999999\tloid\tNEW";
+    $this->site->storeCookies("{$expired}\n{$dropped}\n{$kept}\n");
+
+    foreach (['first run', 'second run'] as $run) {
+        $copy = SiteCookieCopy::create($this->site, $this->runDir);
+        file_put_contents($copy->path, "# Netscape HTTP Cookie File\n\n{$kept}\n");
+        $copy->writeBack();
+
+        expect(file_get_contents($this->site->cookiesPath()))->toBe("# Netscape HTTP Cookie File\n{$kept}\n{$expired}\n", $run);
+    }
+});
+
+it('does not keep an expired login once the site gave a new one', function () {
+    $this->site->storeCookies(".reddit.com\tTRUE\t/\tTRUE\t1796688000\treddit_session\tOLD\n");
+    $copy = SiteCookieCopy::create($this->site, $this->runDir);
+    ytDlpRewrites($copy, 'RENEWED');
+
+    $copy->writeBack();
+
+    expect(file_get_contents($this->site->cookiesPath()))->toContain('RENEWED')->not->toContain('OLD');
+});
+
+it('drops a working login the site ended during the run', function () {
+    $copy = SiteCookieCopy::create($this->site, $this->runDir);
+    file_put_contents($copy->path, ".reddit.com\tTRUE\t/\tTRUE\t9999999999\tloid\tNEW\n");
+
+    $copy->writeBack();
+
+    expect(file_get_contents($this->site->cookiesPath()))->not->toContain('reddit_session');
+});
+
 it('never undoes cookies pasted while the run was going', function () {
     $copy = SiteCookieCopy::create($this->site, $this->runDir);
     $this->site->storeCookies(cookieLine('PASTED')."\n");

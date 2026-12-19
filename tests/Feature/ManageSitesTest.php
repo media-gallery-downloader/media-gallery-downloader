@@ -56,6 +56,52 @@ describe('Settings → Sites', function () {
         expect(file_get_contents(Site::sole()->cookiesPath()))->toContain('SECRET-VALUE-123');
     });
 
+    it('fills in the name and domains from an attached cookies.txt', function () {
+        $page = Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->setTableActionData(['cookies_file' => UploadedFile::fake()->createWithContent('cookies.txt',
+                redditCookies()."www.reddit.com\tFALSE\t/\tTRUE\t9999999999\ttheme\tx\n")])
+            ->assertTableActionDataSet(['name' => 'reddit.com', 'domains' => ['reddit.com', 'redd.it']]);
+
+        expect($page->html())->not->toContain('SECRET-VALUE-123');
+
+        $page->callMountedTableAction()->assertHasNoTableActionErrors();
+        expect(Site::sole()->name)->toBe('reddit.com')
+            ->and(Site::sole()->hasCookies())->toBeTrue();
+    });
+
+    it('keeps a name and domains that are already there when a cookies.txt is attached', function () {
+        $file = fn () => UploadedFile::fake()->createWithContent('cookies.txt', redditCookies());
+
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->setTableActionData(['name' => 'My Reddit', 'domains' => ['old.reddit.com']])
+            ->setTableActionData(['cookies_file' => $file()])
+            ->assertTableActionDataSet(['name' => 'My Reddit', 'domains' => ['old.reddit.com']]);
+
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->setTableActionData(['name' => 'My Reddit'])
+            ->setTableActionData(['cookies_file' => $file()])
+            ->assertTableActionDataSet(['name' => 'My Reddit', 'domains' => ['reddit.com', 'redd.it']]);
+
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->setTableActionData(['domains' => ['old.reddit.com']])
+            ->setTableActionData(['cookies_file' => $file()])
+            ->assertTableActionDataSet(['name' => 'reddit.com', 'domains' => ['old.reddit.com']]);
+    });
+
+    it('does not guess a site from a cookies.txt with several, or with none', function (string $content) {
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->setTableActionData(['cookies_file' => UploadedFile::fake()->createWithContent('cookies.txt', $content)])
+            ->assertTableActionDataSet(['name' => null, 'domains' => []]);
+    })->with([
+        'every site in the browser' => [redditCookies().".bank.example\tTRUE\t/\tTRUE\t9999999999\tsid\tx\n"],
+        'not cookies' => ["just some text\n"],
+    ]);
+
     it('deletes the uploaded file once its cookies are stored', function () {
         Storage::fake('local'); // Livewire's temporary-upload disk (config/livewire.php)
 

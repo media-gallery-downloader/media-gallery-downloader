@@ -202,6 +202,19 @@ describe('GalleryPlanner', function () {
         }
     });
 
+    it('says when the site\'s login has expired', function (string $domain, string $login, string $hint) {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('Example', [$domain])->storeCookies(".{$domain}\tTRUE\t/\tTRUE\t1796688000\t{$login}\tx\n");
+        fakeGalleryDlProcesses([['stdout' => galleryDlFixture('aborted')]]);
+
+        try {
+            expect(fn () => planFor("https://www.{$domain}/post/1", $this->workDir))
+                ->toThrow(GalleryDlException::class, "You've been blocked by network security. The Example site's login {$hint} on December 8, 2026. Paste fresh cookies");
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    })->with([['reddit.com', 'reddit_session', 'expired'], ['site.example', 'sessionid', 'seems to have expired']]);
+
     it('passes the yt-dlp proxy to gallery-dl', function () {
         $settings = app(MaintenanceSettings::class);
         $settings->ytdlp_extra_args = '--proxy http://p:3128';

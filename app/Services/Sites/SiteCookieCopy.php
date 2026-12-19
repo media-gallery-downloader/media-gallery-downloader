@@ -55,7 +55,8 @@ final class SiteCookieCopy
                 $refreshed = NetscapeCookies::parse(is_file($this->path) ? (string) file_get_contents($this->path) : '');
 
                 if ($refreshed !== [] && is_file($live) && hash_file('sha256', $live) === $this->copiedHash) {
-                    $this->site->replaceCookieFile(NetscapeCookies::normalize(implode("\n", array_column($refreshed, 'line'))));
+                    $cookies = SiteLogin::keepExpired($this->site, NetscapeCookies::parse((string) file_get_contents($live)), $refreshed);
+                    $this->site->replaceCookieFile(NetscapeCookies::normalize(implode("\n", array_column($cookies, 'line'))));
                 }
             });
         } finally {
