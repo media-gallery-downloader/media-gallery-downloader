@@ -176,7 +176,7 @@ RUN apt-get update && apt-get install -yqq --no-install-recommends python3-pip \
 
 # yt-dlp nightly (owned by app user for in-app updates). The plain `yt-dlp`
 # asset is the arch-independent zipapp, run by the system python3.
-ARG YTDLP_VERSION=2026.12.12.235104
+ARG YTDLP_VERSION=2026.12.18.232715
 RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${YTDLP_VERSION}/yt-dlp" -o /usr/local/bin/yt-dlp && \
     chmod a+rx /usr/local/bin/yt-dlp && \
     ln -sf /usr/local/bin/yt-dlp /usr/bin/youtube-dl
