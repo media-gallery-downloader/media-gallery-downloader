@@ -403,6 +403,36 @@ describe('YtDlpDownloadHandler error parsing', function () {
             ->toContain('Settings → Sites');
     });
 
+    it('puts an error that is not about access before the expired login', function () {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('YouTube', ['youtube.com'])->storeCookies(".youtube.com\tTRUE\t/\tTRUE\t1796688000\tLOGIN_INFO\tx\n");
+
+        try {
+            expect(callYtDlpHandler('parseError', "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader\n", '', 'https://www.youtube.com/watch?v=abc'))
+                ->toBe('yt-dlp error: ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader. The YouTube site\'s login expired on December 8, 2026. Paste fresh cookies from a logged-in browser into the YouTube site in Settings → Sites.');
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    });
+
+    it('says first that the site\'s login has expired when yt-dlp was refused', function (string $domain, string $login, string $error, string $hint) {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('Example', [$domain])->storeCookies(".{$domain}\tTRUE\t/\tTRUE\t1796688000\t{$login}\tx\n");
+
+        try {
+            expect(callYtDlpHandler('parseError', $error, '', "https://www.{$domain}/post/1"))
+                ->toStartWith("The Example site's login {$hint} on December 8, 2026. Paste fresh cookies")
+                ->toEndWith("yt-dlp error: {$error}");
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    })->with([
+        ['reddit.com', 'reddit_session', 'ERROR: [Reddit] 1txiqwi: Account authentication is required. Use --cookies, ...', 'expired'],
+        ['site.example', 'sessionid', 'ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden', 'seems to have expired'],
+        ['youtube.com', 'LOGIN_INFO', 'ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.', 'expired'],
+        ['site.example', 'sessionid', 'ERROR: [example] 1: This video is only available for registered users. Use --cookies-from-browser or --cookies for the authentication.', 'seems to have expired'],
+    ]);
+
     it('maps "authentication is required" to a hint about the site\'s cookies', function () {
         $raw = 'ERROR: [instagram] C1x2y3: Account authentication is required. Use --cookies, ...';
 

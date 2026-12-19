@@ -4,6 +4,7 @@ namespace App\Services\Download;
 
 use App\Models\Media;
 use App\Services\Sites\SiteCookieCopy;
+use App\Services\Sites\SiteLogin;
 use App\Services\Sites\SiteResolver;
 use App\Support\CommandSecrets;
 use App\Support\Deadline;
@@ -298,6 +299,17 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             $errors = trim($errorOutput);
 
             return $errors === '' ? $expiredCookies : "{$expiredCookies} yt-dlp error: {$errors}";
+        }
+
+        $expiredLogin = SiteLogin::expiredHint($settingsUrl);
+        if ($expiredLogin !== null) {
+            $error = 'yt-dlp error: '.(trim($errorOutput) ?: 'URL not supported');
+
+            // The first words are what lists show. A video that is gone, say,
+            // would not come back with a login.
+            return preg_match('/--cookies|sign in|log ?in\b|authentication|HTTP Error 40[13]/i', $error)
+                ? "{$expiredLogin} {$error}"
+                : $error.(preg_match('/[.!?]$/', $error) ? ' ' : '. ').$expiredLogin;
         }
 
         if (str_contains($errorOutput, 'Sign in to confirm your age')) {

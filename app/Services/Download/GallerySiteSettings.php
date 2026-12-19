@@ -5,6 +5,7 @@ namespace App\Services\Download;
 use App\Services\GalleryDl\GalleryDlException;
 use App\Services\GalleryDl\GalleryDlRunOptions;
 use App\Services\GalleryDl\GalleryDlUnsupportedUrlException;
+use App\Services\Sites\SiteLogin;
 use App\Services\Sites\SiteResolver;
 
 /**
@@ -35,11 +36,16 @@ class GallerySiteSettings
             return $run(GalleryDlRunOptions::fromNetwork($network, $cookies?->path));
         } catch (GalleryDlException $e) {
             // An unsupported URL isn't a failure: it goes on to yt-dlp.
-            if ($cookies !== null || $e instanceof GalleryDlUnsupportedUrlException) {
+            if ($e instanceof GalleryDlUnsupportedUrlException) {
                 throw $e;
             }
 
-            throw new GalleryDlException($e->getMessage().self::noCookiesHint($url), 0, $e);
+            $hint = $cookies === null ? self::noCookiesHint($url) : SiteLogin::expiredHint($url);
+            if ($hint === null) {
+                throw $e;
+            }
+
+            throw new GalleryDlException(trim($e->getMessage().' '.$hint), 0, $e);
         } finally {
             $cookies?->writeBack();
         }
@@ -49,16 +55,16 @@ class GallerySiteSettings
      * For a failed run without cookies: the site may need a login, so say
      * whether its site has no cookies yet or no site covers the URL.
      */
-    private static function noCookiesHint(string $url): string
+    private static function noCookiesHint(string $url): ?string
     {
         $site = app(SiteResolver::class)->forUrl($url);
 
         if ($site !== null) {
-            return " The {$site->name} site in Settings → Sites has no cookies yet: if the site needs a login, add cookies from a logged-in browser there.";
+            return "The {$site->name} site in Settings → Sites has no cookies yet: if the site needs a login, add cookies from a logged-in browser there.";
         }
 
         $host = parse_url($url, PHP_URL_HOST);
 
-        return $host ? " No site in Settings → Sites covers {$host} yet: if the site needs a login, add one with cookies from a logged-in browser." : '';
+        return is_string($host) ? "No site in Settings → Sites covers {$host} yet: if the site needs a login, add one with cookies from a logged-in browser." : null;
     }
 }

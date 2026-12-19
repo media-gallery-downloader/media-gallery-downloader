@@ -219,7 +219,7 @@ class Site extends Model
      * Whether a browser would send a cookie set on $cookieDomain to this
      * site: the same domain, a subdomain of a site domain, or a parent of one.
      */
-    private function coversCookieDomain(string $cookieDomain): bool
+    public function coversCookieDomain(string $cookieDomain): bool
     {
         foreach ($this->domains as $domain) {
             if ($cookieDomain === $domain

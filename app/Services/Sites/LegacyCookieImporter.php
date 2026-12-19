@@ -20,15 +20,6 @@ use Throwable;
 class LegacyCookieImporter
 {
     /**
-     * Short-link domains that used to get these sites' cookies too (the old
-     * file was sent for every URL), so links like youtu.be keep working.
-     */
-    private const SHORT_LINK_DOMAINS = [
-        'youtube.com' => ['youtu.be', 'youtube-nocookie.com'],
-        'reddit.com' => ['redd.it'],
-    ];
-
-    /**
      * Create a site for each root domain in $path that something was
      * downloaded from (a domain that is a subdomain of another domain in the
      * file is folded into that one), holding that domain's cookie lines;
@@ -52,7 +43,7 @@ class LegacyCookieImporter
             return [];
         }
 
-        $groups = $this->groupByRootDomain(NetscapeCookies::parse($content));
+        $groups = CookieDomains::groupByRoot(NetscapeCookies::parse($content));
 
         if ($groups === []) {
             Log::warning('Legacy cookies file has no cookie lines; left in place', ['path' => $path]);
@@ -90,7 +81,7 @@ class LegacyCookieImporter
 
             $site = null;
             try {
-                $site = Site::create(['name' => $root, 'domains' => [$root, ...$this->shortLinkDomains($root, array_keys($groups))]]);
+                $site = Site::create(['name' => $root, 'domains' => [$root, ...CookieDomains::shortLinksFor($root, array_keys($groups))]]);
                 $site->storeCookies(implode("\n", $lines)."\n");
                 $sites[] = $site;
             } catch (Throwable $e) {
@@ -144,7 +135,7 @@ class LegacyCookieImporter
      */
     private function downloadedFrom(string $root, array $hosts): bool
     {
-        $domains = [Site::normalizeDomain($root) ?? $root, ...(self::SHORT_LINK_DOMAINS[$root] ?? [])];
+        $domains = [Site::normalizeDomain($root) ?? $root, ...CookieDomains::shortLinksOf($root)];
 
         foreach ($hosts as $host) {
             foreach ($domains as $domain) {
@@ -155,51 +146,5 @@ class LegacyCookieImporter
         }
 
         return false;
-    }
-
-    /**
-     * $root's short-link domains, except those with cookies of their own in
-     * the file (they get their own site) or already on a site.
-     *
-     * @param  list<string>  $roots
-     * @return list<string>
-     */
-    private function shortLinkDomains(string $root, array $roots): array
-    {
-        $resolver = app(SiteResolver::class);
-
-        return array_values(array_filter(
-            self::SHORT_LINK_DOMAINS[$root] ?? [],
-            fn (string $domain): bool => ! in_array($domain, $roots, true) && $resolver->domainOwner($domain) === null,
-        ));
-    }
-
-    /**
-     * @param  list<array{domain: string, line: string}>  $cookies
-     * @return array<string, list<string>> root domain => cookie lines, in file order
-     */
-    private function groupByRootDomain(array $cookies): array
-    {
-        $domains = array_values(array_unique(array_column($cookies, 'domain')));
-        // Parents before their subdomains, so each subdomain finds its root.
-        usort($domains, fn (string $a, string $b): int => substr_count($a, '.') <=> substr_count($b, '.') ?: strcmp($a, $b));
-
-        $rootOf = [];
-        foreach ($domains as $domain) {
-            $rootOf[$domain] = $domain;
-            foreach (array_unique($rootOf) as $root) {
-                if (str_ends_with($domain, '.'.$root)) {
-                    $rootOf[$domain] = $root;
-                    break;
-                }
-            }
-        }
-
-        $groups = [];
-        foreach ($cookies as $cookie) {
-            $groups[$rootOf[$cookie['domain']]][] = $cookie['line'];
-        }
-
-        return $groups;
     }
 }
