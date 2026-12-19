@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Models\Site;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Sites\CookieDomains;
 use App\Services\Sites\InvalidCookiesException;
 use App\Services\Sites\SiteResolver;
 use Closure;
@@ -12,6 +13,7 @@ use Filament\Forms;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Forms\Get;
+use Filament\Forms\Set;
 use Filament\Tables;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -33,6 +35,8 @@ class ManageSites extends Component implements HasForms, HasTable
 {
     use InteractsWithForms;
     use InteractsWithTable;
+
+    private const MAX_COOKIES_KILOBYTES = 1024;
 
     public function table(Table $table): Table
     {
@@ -151,7 +155,9 @@ class ManageSites extends Component implements HasForms, HasTable
                         ->label('…or upload a cookies.txt')
                         ->storeFiles(false)
                         ->acceptedFileTypes(['text/plain', '.txt'])
-                        ->maxSize(1024)
+                        ->maxSize(self::MAX_COOKIES_KILOBYTES)
+                        ->helperText($site === null ? 'Fills in the name and domains above if they are empty.' : null)
+                        ->afterStateUpdated(fn (mixed $state, Get $get, Set $set) => self::fillFromCookies($state, $get, $set))
                         // Applied to each uploaded file.
                         ->rules([fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
                             if ($value instanceof UploadedFile && ($problem = self::cookieProblem((string) $value->get(), $get('domains')))) {
@@ -160,6 +166,32 @@ class ManageSites extends Component implements HasForms, HasTable
                         }]),
                 ]),
         ];
+    }
+
+    /**
+     * Name a site after the cookies.txt just attached and fill in its
+     * domains, when the file is for one site. Never over something typed.
+     */
+    private static function fillFromCookies(mixed $file, Get $get, Set $set): void
+    {
+        // This runs before the form is validated, so the size is checked here.
+        if (! $file instanceof UploadedFile || $file->getSize() > self::MAX_COOKIES_KILOBYTES * 1024) {
+            return;
+        }
+
+        $domains = CookieDomains::ofSingleSite((string) $file->get());
+
+        if ($domains === []) {
+            return;
+        }
+
+        if (blank($get('name'))) {
+            $set('name', $domains[0]);
+        }
+
+        if (blank($get('domains'))) {
+            $set('domains', $domains);
+        }
     }
 
     /**

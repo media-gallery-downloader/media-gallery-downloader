@@ -55,7 +55,8 @@ Common reasons to add cookies:
 2. Export the site's cookies in Netscape `cookies.txt` format, e.g. with the
    "Get cookies.txt LOCALLY" extension.
 3. In **Settings → Sites**, add the site (or edit it) and paste the export into
-   **Paste cookies**, or upload the file.
+   **Paste cookies**, or upload the file. For a new site, uploading a file with
+   one site's cookies also fills in an empty name and domains.
 
 The cookies must belong to one of the site's domains (cookies for a parent
 domain, such as `google.com` for `accounts.google.com`, count). Stored cookies
