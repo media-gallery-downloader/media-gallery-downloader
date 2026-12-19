@@ -209,10 +209,21 @@ class Logs extends Page implements HasForms
         return $options;
     }
 
+    /**
+     * The full path of a log file the page lists, null for any other name: the
+     * selected name comes from the browser, which can send any path.
+     */
+    private function logPath(string $filename): ?string
+    {
+        return array_key_exists($filename, $this->getLogFiles())
+            ? storage_path('logs/'.$filename)
+            : null;
+    }
+
     protected function getLogContent(string $filename, int $lines = 100): string
     {
-        $path = storage_path('logs/'.$filename);
-        if (! File::exists($path)) {
+        $path = $this->logPath($filename);
+        if ($path === null) {
             return 'File not found.';
         }
 
@@ -275,9 +286,9 @@ class Logs extends Page implements HasForms
                             ->label('Download Log')
                             ->icon('heroicon-m-arrow-down-tray')
                             ->action(function (Forms\Get $get) {
-                                $file = $get('log_file');
-                                if ($file) {
-                                    return response()->download(storage_path('logs/'.$file));
+                                $path = $this->logPath((string) $get('log_file'));
+                                if ($path !== null) {
+                                    return response()->download($path);
                                 }
                             }),
                     ])->alignRight(),

@@ -4,6 +4,8 @@ namespace App\Services\Download;
 
 use App\Helpers\MimeTypeHelper;
 use App\Models\Media;
+use App\Support\MediaFilename;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -37,12 +39,15 @@ class DirectDownloadHandler extends BaseDownloadHandler
             // SSRF guard: reject private/reserved targets before any network call.
             $this->assertPublicUrl($url);
 
-            // Determine filename
-            $originalFilename = $this->determineFilename($url);
+            // Download under a fixed name. The file's real name can come from
+            // the server, so it must never decide where the file is written.
+            $downloadedPath = $tempDir.'/download';
+            $response = $this->downloadFile($url, $downloadedPath);
+            $originalFilename = $this->determineFilename($url, $response);
 
-            // Download the file
-            $outputFilePath = $tempDir.'/'.$originalFilename;
-            $this->downloadFile($url, $outputFilePath);
+            // The library file takes its extension from this one.
+            $outputFilePath = $downloadedPath.MediaFilename::extPart(pathinfo($originalFilename, PATHINFO_EXTENSION));
+            rename($downloadedPath, $outputFilePath);
 
             // Get display name and determine mime type
             $displayName = pathinfo($originalFilename, PATHINFO_FILENAME);
@@ -61,44 +66,36 @@ class DirectDownloadHandler extends BaseDownloadHandler
     }
 
     /**
-     * Determine the filename from URL or headers
+     * Determine the filename from the URL or, when the URL has none, from the
+     * download's own response. A separate request for the headers would follow
+     * redirects without the address check downloadFile() makes on each one.
      */
-    protected function determineFilename(string $url): string
+    protected function determineFilename(string $url, Response $response): string
     {
-        $originalFilename = basename(parse_url($url, PHP_URL_PATH));
-        $headers = null;
+        $filename = basename((string) parse_url($url, PHP_URL_PATH));
 
-        if (empty($originalFilename)) {
-            $headers = get_headers($url, true);
-            if ($headers !== false && isset($headers['Content-Disposition'])) {
-                if (preg_match('/filename="(.+?)"/', $headers['Content-Disposition'], $matches)) {
-                    $originalFilename = $matches[1];
-                }
-            }
+        if (empty($filename) && preg_match('/filename="(.+?)"/', $response->header('Content-Disposition'), $matches)) {
+            $filename = basename(str_replace('\\', '/', $matches[1]));
         }
 
-        // If still empty, use a hash of the URL
-        if (empty($originalFilename)) {
-            $originalFilename = md5($url);
+        // If still empty, use a hash of the URL and the content type's extension
+        if (empty($filename)) {
+            $filename = md5($url);
 
-            // Try to determine extension from content type
-            $contentType = is_array($headers) ? ($headers['Content-Type'] ?? '') : '';
-            if (is_array($contentType)) {
-                $contentType = $contentType[0] ?? '';
-            }
+            $contentType = trim(explode(';', $response->header('Content-Type'), 2)[0]);
             $extension = MimeTypeHelper::getExtensionFromMimeType($contentType);
             if (! empty($extension)) {
-                $originalFilename .= '.'.$extension;
+                $filename .= '.'.$extension;
             }
         }
 
-        return $originalFilename;
+        return $filename;
     }
 
     /**
      * Download the file using HTTP client
      */
-    protected function downloadFile(string $url, string $outputPath): void
+    protected function downloadFile(string $url, string $outputPath): Response
     {
         $maxBytes = (int) config('mgd.downloads.max_download_bytes', 0);
 
@@ -136,6 +133,8 @@ class DirectDownloadHandler extends BaseDownloadHandler
             @unlink($outputPath);
             throw new \Exception('File exceeds the maximum allowed download size.');
         }
+
+        return $response;
     }
 
     /**

@@ -35,7 +35,8 @@ class UploadService
 
         // Use UUID only for temp filename to avoid path length issues
         // Original name is passed separately to the job for database storage
-        $extension = pathinfo($originalName, PATHINFO_EXTENSION);
+        // The extractor goes by this name's extension, so keep ".tar.gz" whole.
+        $extension = self::extensionOf($originalName);
         $fileName = $uploadId.($extension ? '.'.$extension : '');
         $fullPath = $tempPath.'/'.$fileName;
 
@@ -138,14 +139,19 @@ class UploadService
      */
     public static function isArchive(string $filename): bool
     {
-        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        return in_array(self::extensionOf($filename), self::getSupportedArchiveFormats());
+    }
 
-        // Handle double extensions like .tar.gz
+    /**
+     * A filename's extension in lower case, double ones like .tar.gz whole
+     */
+    private static function extensionOf(string $filename): string
+    {
         if (preg_match('/\.(tar\.(gz|bz2))$/i', $filename, $matches)) {
-            $extension = strtolower($matches[1]);
+            return strtolower($matches[1]);
         }
 
-        return in_array($extension, self::getSupportedArchiveFormats());
+        return strtolower(pathinfo($filename, PATHINFO_EXTENSION));
     }
 
     /**

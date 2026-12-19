@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Helpers\MimeTypeHelper;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -36,6 +37,22 @@ class MediaFilename
         $title = trim($title, ' .');
 
         return $title === '' ? 'video' : $title;
+    }
+
+    /**
+     * The extension a file may keep in the library: its own when that is a
+     * video's or a kept image format's, else the one of its MIME type. A
+     * website can name a file "clip.php", and the web server that serves the
+     * library runs those.
+     */
+    public static function extensionFor(string $filePath, string $mimeType): string
+    {
+        $extension = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        $extensionType = MimeTypeHelper::getMimeTypeFromExtension($extension);
+
+        return str_starts_with($extensionType, 'video/') || isset(ImageType::DECODERS[$extensionType])
+            ? $extension
+            : MimeTypeHelper::getExtensionFromMimeType($mimeType);
     }
 
     /**
@@ -143,7 +160,16 @@ class MediaFilename
         return '-'.$timestamp.self::extPart($extension);
     }
 
-    private static function extPart(string $extension): string
+    /**
+     * The extension as it goes into a path, dot included; '' for none.
+     *
+     * @psalm-taint-escape file
+     * @psalm-taint-escape ssrf
+     * @psalm-taint-escape url_component
+     * @psalm-taint-escape url_path
+     * @psalm-taint-escape url_scheme
+     */
+    public static function extPart(string $extension): string
     {
         // Letters and digits only, which every media extension is: no dot,
         // separator or control character gets into the name this way.

@@ -112,7 +112,7 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             // Build a readable, unique "<title>-<unix-seconds>.<ext>" filename.
             // Use the record's original download time so a restored file matches
             // what the rename migration would have produced.
-            $extension = pathinfo($downloadedPath, PATHINFO_EXTENSION);
+            $extension = MediaFilename::extensionFor($downloadedPath, (string) $media->mime_type);
             $timestamp = $media->created_at->timestamp;
             $fileName = MediaFilename::generate($media->name, $timestamp, $extension);
             $path = 'media/'.$fileName;

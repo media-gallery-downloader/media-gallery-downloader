@@ -26,7 +26,6 @@ class MediaStorer
         ?Album $album = null,
         ?int $position = null
     ): Media {
-        $extension = pathinfo($filePath, PATHINFO_EXTENSION);
         $mimeType = $mimeType ?: self::mimeTypeOf($filePath);
 
         if (! str_starts_with($mimeType, 'video/') && ! str_starts_with($mimeType, 'image/')) {
@@ -50,7 +49,7 @@ class MediaStorer
         $fileSize = filesize($filePath);
 
         // Build a readable, unique "<title>-<unix-seconds>.<ext>" filename.
-        $fileName = MediaFilename::generate($displayName, time(), $extension);
+        $fileName = MediaFilename::generate($displayName, time(), MediaFilename::extensionFor($filePath, $mimeType));
         $path = 'media/'.$fileName;
 
         Storage::disk('public')->putFileAs('media', new File($filePath), $fileName);
