@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Site;
 use App\Services\Sites\SiteLogin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -16,18 +17,29 @@ beforeEach(function () {
 afterEach(fn () => File::deleteDirectory($this->cookiesDir));
 
 /**
- * The hint for a failed download from $domain, whose site has these cookies.
+ * A site for $domain with these cookies.
  *
- * @param  array<string, int>  $cookies  name => unix time it expires, or 0 for "when the browser closes"
+ * @param  array<string, int|string>  $cookies  name => unix time it expires, or 0 for "when the browser closes"
  */
-function loginHint(string $domain, array $cookies): ?string
+function siteWithCookies(string $domain, array $cookies): Site
 {
     $lines = array_map(
-        fn (string $name, int $expires): string => ".{$domain}\tTRUE\t/\tTRUE\t{$expires}\t{$name}\tSECRET\n",
+        fn (string $name, int|string $expires): string => ".{$domain}\tTRUE\t/\tTRUE\t{$expires}\t{$name}\tSECRET\n",
         array_keys($cookies),
         $cookies,
     );
-    makeSite('Example', [$domain])->storeCookies(implode('', $lines));
+
+    return tap(makeSite('Example', [$domain]))->storeCookies(implode('', $lines));
+}
+
+/**
+ * The hint for a failed download from $domain, whose site has these cookies.
+ *
+ * @param  array<string, int>  $cookies
+ */
+function loginHint(string $domain, array $cookies): ?string
+{
+    siteWithCookies($domain, $cookies);
 
     return SiteLogin::expiredHint("https://www.{$domain}/post/1");
 }
@@ -88,4 +100,36 @@ it('says nothing without cookies or without a site', function () {
     expect(SiteLogin::expiredHint('https://site.example/post/1'))->toBeNull()
         ->and(SiteLogin::expiredHint('https://elsewhere.example/v'))->toBeNull()
         ->and(SiteLogin::expiredHint(''))->toBeNull();
+});
+
+describe('SiteLogin::status', function () {
+    it('says until when a login lasts', function (string $domain, array $cookies, string $text) {
+        expect(SiteLogin::status(siteWithCookies($domain, $cookies)))->toBe(['text' => $text, 'expired' => false]);
+    })->with([
+        'known site' => ['reddit.com', ['reddit_session' => FAR_AWAY, 'token_v2' => DECEMBER_8], 'Login expires on November 20, 2286'],
+        'other site' => ['site.example', ['sessionid' => FAR_AWAY, 'csrftoken' => DECEMBER_8], 'Login seems to expire on November 20, 2286'],
+        'known site, no expiry date' => ['reddit.com', ['reddit_session' => 0, 'theme' => FAR_AWAY], 'Login has no expiry date'],
+        'other site, no expiry date' => ['site.example', ['sessionid' => 0, '_ga' => FAR_AWAY], 'Login seems to have no expiry date'],
+    ]);
+
+    it('says when there is no working login', function (string $domain, array $cookies, string $text) {
+        expect(SiteLogin::status(siteWithCookies($domain, $cookies)))->toBe(['text' => $text, 'expired' => true]);
+    })->with([
+        'known site' => ['reddit.com', ['reddit_session' => DECEMBER_8, 'theme' => FAR_AWAY], 'Login expired on December 8, 2026'],
+        'other site' => ['site.example', ['sessionid' => DECEMBER_8, '_ga' => FAR_AWAY], 'Login seems to have expired on December 8, 2026'],
+        'known site without a login' => ['reddit.com', ['theme' => FAR_AWAY], 'No login in these cookies'],
+    ]);
+
+    it('copes with an expiry date no calendar has', function () {
+        expect(SiteLogin::status(siteWithCookies('reddit.com', ['reddit_session' => str_repeat('9', 30)])))
+            ->toBe(['text' => 'Login expires on December 31, 9999', 'expired' => false]);
+    });
+
+    it('is null without cookies for the site', function () {
+        $site = siteWithCookies('site.example', ['sessionid' => FAR_AWAY]);
+        $site->update(['domains' => ['elsewhere.example']]);
+
+        expect(SiteLogin::status($site))->toBeNull()
+            ->and(SiteLogin::status(makeSite('Empty', ['empty.example'])))->toBeNull();
+    });
 });

@@ -60,11 +60,11 @@ Common reasons to add cookies:
 
 The cookies must belong to one of the site's domains (cookies for a parent
 domain, such as `google.com` for `accounts.google.com`, count). Stored cookies
-are never shown again: the list only says how many there are and when they were
-added. Editing a site without pasting new cookies keeps the stored ones, and
-**Clear cookies** removes them. To delete several sites at once, tick them (the
-box in the header ticks them all) and choose **Delete selected**; their cookies
-are deleted too.
+are never shown again: the list only says how many there are, when they were
+added and when the login expires. Editing a site without pasting new cookies
+keeps the stored ones, and **Clear cookies** removes them. To delete several
+sites at once, tick them (the box in the header ticks them all) and choose
+**Delete selected**; their cookies are deleted too.
 
 > **⚠️ Warning**: If you keep using the browser and account you exported the cookies from, the site may invalidate them quickly. For best results, export from a browser and account you don't otherwise use.
 
@@ -72,6 +72,10 @@ are deleted too.
 an authentication / login error, export fresh cookies and paste them into the
 site again. When the login in a site's cookies has expired, a failed download
 from that site says so, with the date, whatever the site itself answered.
+
+The expiry date is the latest the login can last; a site can end it earlier.
+For YouTube and Reddit it comes from the login cookie itself. For other sites
+it comes from the cookies named like a login, so it says "seems to expire".
 
 **Upgrading from a single cookies file**: earlier versions sent one
 `cookies.txt` to every site (`YTDLP_COOKIES_FILE`, default

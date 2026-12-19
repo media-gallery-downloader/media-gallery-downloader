@@ -47,7 +47,7 @@ on this repository. This is the single source of truth; tool-specific files
   also has to wait longer than the longest job. Raise a job's `$timeout` and
   the rest have to follow; `tests/Unit/QueueTimeoutsTest.php` guards the order.
 - Cookie files under `storage/app/cookies/` are secrets: never render, log or
-  copy their contents (only counts and domains).
+  copy their contents (only counts, domains and when the login expires).
 - `symfony/filesystem` looks unused, but production needs it: the container's
   start script runs `storage:link --relative`. Without it the link is never
   created and every media URL returns 404.

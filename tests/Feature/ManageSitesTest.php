@@ -175,6 +175,30 @@ describe('Settings → Sites', function () {
         expect($component->html())->not->toContain('SECRET-VALUE-123');
     });
 
+    it('shows when the login in the stored cookies expires', function () {
+        $site = makeSite('Reddit', ['reddit.com']);
+        $site->storeCookies(redditCookies());
+
+        Livewire::test(ManageSites::class)
+            ->assertSee('Login expires on November 20, 2286')
+            ->mountTableAction('edit', $site)
+            ->assertSeeInOrder(['Login expires on November 20, 2286', 'Stored', 'Login expires on November 20, 2286']);
+    });
+
+    it('marks a login that has expired', function () {
+        $site = makeSite('Reddit', ['reddit.com']);
+        $site->storeCookies(str_replace('9999999999', '1796688000', redditCookies()));
+
+        Livewire::test(ManageSites::class)
+            ->assertSeeHtml('<span class="text-danger-600 dark:text-danger-400">Login expired on December 8, 2026</span>');
+    });
+
+    it('shows no login for a site without cookies', function () {
+        makeSite('Reddit', ['reddit.com']);
+
+        Livewire::test(ManageSites::class)->assertSee('None')->assertDontSee('Login');
+    });
+
     it('keeps the stored cookies when a site is edited without new ones', function () {
         $site = makeSite('Reddit', ['reddit.com']);
         $site->storeCookies(redditCookies());

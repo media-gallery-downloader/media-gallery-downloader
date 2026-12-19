@@ -6,10 +6,10 @@ use App\Models\Site;
 use Illuminate\Support\Carbon;
 
 /**
- * Whether the login in a site's cookies has expired, to explain a failed
- * download. The tools leave an expired cookie out without a word, and the
- * site then answers as it would to any stranger: Reddit, for one, says
- * "You've been blocked by network security".
+ * Until when the login in a site's cookies lasts, to show in its settings
+ * and to explain a failed download. The tools leave an expired cookie out
+ * without a word, and the site then answers as it would to any stranger:
+ * Reddit, for one, says "You've been blocked by network security".
  *
  * Some expired cookie proves nothing, as every site also sets short-lived
  * ones. So this goes by the cookies that look like a login, and only once
@@ -33,6 +33,9 @@ final class SiteLogin
 
     private const IS_NOT_LOGIN = '/csrf|xsrf|guest|visitor|anon/i';
 
+    /** A file can hold any number as an expiry date; Carbon can't read them all. */
+    private const END_OF_YEAR_9999 = 253402300799;
+
     /**
      * What to do about it, for a failed download of $url. Null when the login
      * has not expired, or when the cookies don't tell.
@@ -40,34 +43,45 @@ final class SiteLogin
     public static function expiredHint(string $url): ?string
     {
         $site = app(SiteResolver::class)->forUrl($url);
-        if ($site === null || ! $site->hasCookies()) {
+        $login = $site !== null ? self::read($site) : null;
+
+        if ($site === null || $login === null) {
             return null;
         }
 
-        $cookies = self::ownCookies($site, NetscapeCookies::parse((string) file_get_contents($site->cookiesPath())));
-        $known = array_filter($cookies, fn (array $cookie): bool => self::knownLogin($cookie) !== null);
-        $logins = self::logins($cookies);
-
-        if ($logins === []) {
-            return $known === [] ? null : self::message($site, "cookies hold no login: it expired, or the browser they came from wasn't logged in");
+        if (! $login['found']) {
+            return self::message($site, "cookies hold no login: it expired, or the browser they came from wasn't logged in");
         }
 
-        $expiries = array_map(self::expiry(...), $logins);
+        return self::isOver($login['expires'])
+            ? self::message($site, ($login['known'] ? 'login expired on ' : 'login seems to have expired on ').self::date($login['expires']))
+            : null;
+    }
 
-        // Without an expiry date, a login lasts until the site ends it. Only
-        // a known login counts: many sites give every visitor a session.
-        if ($known !== [] && in_array(0, $expiries, true)) {
+    /**
+     * Until when the login in the site's cookies lasts, for its settings.
+     * Null without cookies for the site.
+     *
+     * @return array{text: string, expired: bool}|null
+     */
+    public static function status(Site $site): ?array
+    {
+        $login = self::read($site);
+        if ($login === null) {
             return null;
         }
 
-        $expires = max($expiries);
-        if ($expires === 0 || $expires > now()->getTimestamp()) {
-            return null;
-        }
+        ['known' => $known, 'found' => $found, 'expires' => $expires] = $login;
+        $expired = ! $found || self::isOver($expires);
 
-        $date = Carbon::createFromTimestamp($expires, config('app.timezone'))->format('F j, Y');
+        $text = match (true) {
+            ! $found => 'No login in these cookies',
+            $expires === 0 => $known ? 'Login has no expiry date' : 'Login seems to have no expiry date',
+            $expired => ($known ? 'Login expired on ' : 'Login seems to have expired on ').self::date($expires),
+            default => ($known ? 'Login expires on ' : 'Login seems to expire on ').self::date($expires),
+        };
 
-        return self::message($site, ($known === [] ? 'login seems to have expired on ' : 'login expired on ').$date);
+        return ['text' => $text, 'expired' => $expired];
     }
 
     /**
@@ -83,17 +97,52 @@ final class SiteLogin
     public static function keepExpired(Site $site, array $before, array $after): array
     {
         $left = array_map(self::key(...), $after);
-        $now = now()->getTimestamp();
 
         foreach (self::logins(self::ownCookies($site, $before)) as $cookie) {
-            $expires = self::expiry($cookie);
-
-            if ($expires !== 0 && $expires <= $now && ! in_array(self::key($cookie), $left, true)) {
+            if (self::isOver(self::expiry($cookie)) && ! in_array(self::key($cookie), $left, true)) {
                 $after[] = $cookie;
             }
         }
 
         return $after;
+    }
+
+    /**
+     * The login in the site's cookies: whether it is one whose name is known,
+     * whether it is there at all, and when the cookie that lasts longest
+     * expires (0 without an expiry date). Null when the cookies don't tell.
+     *
+     * @return array{known: bool, found: bool, expires: int}|null
+     */
+    private static function read(Site $site): ?array
+    {
+        if (! $site->hasCookies()) {
+            return null;
+        }
+
+        $cookies = self::ownCookies($site, NetscapeCookies::parse((string) file_get_contents($site->cookiesPath())));
+        $known = array_filter($cookies, fn (array $cookie): bool => self::knownLogin($cookie) !== null) !== [];
+        $expiries = array_map(self::expiry(...), self::logins($cookies));
+
+        if ($expiries === []) {
+            return $known ? ['known' => true, 'found' => false, 'expires' => 0] : null;
+        }
+
+        // Without an expiry date, a login lasts until the site ends it. Only
+        // a known login counts: many sites give every visitor a session.
+        $endless = $known && in_array(0, $expiries, true);
+
+        return ['known' => $known, 'found' => true, 'expires' => $endless ? 0 : max($expiries)];
+    }
+
+    private static function isOver(int $expires): bool
+    {
+        return $expires !== 0 && $expires <= now()->getTimestamp();
+    }
+
+    private static function date(int $expires): string
+    {
+        return Carbon::createFromTimestamp($expires, config('app.timezone'))->format('F j, Y');
     }
 
     /**
@@ -154,7 +203,7 @@ final class SiteLogin
      */
     private static function expiry(array $cookie): int
     {
-        return (int) self::field($cookie, 4);
+        return min((int) self::field($cookie, 4), self::END_OF_YEAR_9999);
     }
 
     /**
