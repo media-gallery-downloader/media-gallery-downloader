@@ -65,6 +65,6 @@ class GallerySiteSettings
 
         $host = parse_url($url, PHP_URL_HOST);
 
-        return $host ? "No site in Settings → Sites covers {$host} yet: if the site needs a login, add one with cookies from a logged-in browser." : null;
+        return is_string($host) ? "No site in Settings → Sites covers {$host} yet: if the site needs a login, add one with cookies from a logged-in browser." : null;
     }
 }
