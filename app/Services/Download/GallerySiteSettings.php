@@ -5,7 +5,7 @@ namespace App\Services\Download;
 use App\Services\GalleryDl\GalleryDlException;
 use App\Services\GalleryDl\GalleryDlRunOptions;
 use App\Services\GalleryDl\GalleryDlUnsupportedUrlException;
-use App\Services\Sites\RedditLogin;
+use App\Services\Sites\SiteLogin;
 use App\Services\Sites\SiteResolver;
 
 /**
@@ -40,7 +40,7 @@ class GallerySiteSettings
                 throw $e;
             }
 
-            $hint = $cookies === null ? self::noCookiesHint($url) : RedditLogin::expiredHint($url);
+            $hint = $cookies === null ? self::noCookiesHint($url) : SiteLogin::expiredHint($url);
             if ($hint === null) {
                 throw $e;
             }

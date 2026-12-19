@@ -3,8 +3,8 @@
 namespace App\Services\Download;
 
 use App\Models\Media;
-use App\Services\Sites\RedditLogin;
 use App\Services\Sites\SiteCookieCopy;
+use App\Services\Sites\SiteLogin;
 use App\Services\Sites\SiteResolver;
 use App\Support\CommandSecrets;
 use App\Support\Deadline;
@@ -301,6 +301,17 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             return $errors === '' ? $expiredCookies : "{$expiredCookies} yt-dlp error: {$errors}";
         }
 
+        $expiredLogin = SiteLogin::expiredHint($settingsUrl);
+        if ($expiredLogin !== null) {
+            $error = 'yt-dlp error: '.(trim($errorOutput) ?: 'URL not supported');
+
+            // The first words are what lists show. A video that is gone, say,
+            // would not come back with a login.
+            return preg_match('/--cookies|sign in|log ?in\b|authentication|HTTP Error 40[13]/i', $error)
+                ? "{$expiredLogin} {$error}"
+                : $error.(preg_match('/[.!?]$/', $error) ? ' ' : '. ').$expiredLogin;
+        }
+
         if (str_contains($errorOutput, 'Sign in to confirm your age')) {
             return 'This video is age-restricted. Add cookies from a logged-in YouTube account to the YouTube site in Settings → Sites.'.$noCookiesHint;
         }
@@ -317,10 +328,6 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
         // browser, added to the site in Settings → Sites. Reddit also needs
         // browser impersonation, so name both at once.
         if (str_contains($errorOutput, 'authentication is required') || str_contains($errorOutput, 'Account authentication')) {
-            if (($expiredLogin = RedditLogin::expiredHint($settingsUrl)) !== null) {
-                return $expiredLogin;
-            }
-
             if (stripos($errorOutput, '[reddit]') !== false) {
                 return 'Reddit needs a logged-in account and a browser-like connection: in Settings → Sites, give the Reddit site cookies from a logged-in Reddit account and add --impersonate firefox to its arguments.'.$noCookiesHint;
             }
