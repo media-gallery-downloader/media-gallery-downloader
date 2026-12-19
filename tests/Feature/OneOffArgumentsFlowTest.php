@@ -63,6 +63,7 @@ describe('one-off arguments in the download pipeline', function () {
     });
 
     it('hands the download options to the yt-dlp handler', function () {
+        fakeYtDlpArgumentHelper();
         $captured = new ArrayObject;
         app()->instance(YtDlpDownloadHandler::class, new class($captured) extends YtDlpDownloadHandler
         {

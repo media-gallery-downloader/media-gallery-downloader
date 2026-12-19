@@ -2,20 +2,62 @@
 
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\UpdaterService;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
 describe('UpdaterService', function () {
+    // The updater replaces the yt-dlp it finds on PATH. These tests put their
+    // own yt-dlp and curl first on PATH, so it never downloads anything or
+    // overwrites the real yt-dlp, which other tests may be running.
     describe('checkAndUpdateYtdlp', function () {
-        it('returns a boolean', function () {
-            $service = new UpdaterService;
+        beforeEach(function () {
+            $this->bin = storage_path('framework/testing/updater_'.str_replace('.', '', uniqid('', true)));
+            File::ensureDirectoryExists($this->bin);
+            $this->program = function (string $name, string $script): void {
+                file_put_contents("{$this->bin}/{$name}", "#!/bin/sh\n{$script}\n");
+                chmod("{$this->bin}/{$name}", 0755);
+            };
 
-            // This will check the actual yt-dlp installation
-            $result = $service->checkAndUpdateYtdlp();
+            ($this->program)('yt-dlp', 'echo 2026.01.01.000000');
+            // curl -fsSL <url> -o <file>: "downloads" a newer yt-dlp.
+            ($this->program)('curl', 'touch "$(dirname "$0")/downloaded"; printf "#!/bin/sh\necho 2026.02.02.000000\n" > "$4"');
 
-            // Result depends on whether yt-dlp is installed and has network
-            expect($result)->toBeBool();
+            $this->path = getenv('PATH');
+            putenv("PATH={$this->bin}:{$this->path}");
+            Http::preventStrayRequests();
+        });
+
+        afterEach(function () {
+            putenv("PATH={$this->path}");
+            File::deleteDirectory($this->bin);
+        });
+
+        $latest = fn (string $version) => [
+            'api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest' => Http::response(['tag_name' => $version]),
+        ];
+
+        it('replaces an older yt-dlp with the latest release', function () use ($latest) {
+            Http::fake($latest('2026.02.02.000000'));
+
+            expect((new UpdaterService)->checkAndUpdateYtdlp())->toBeTrue()
+                ->and(file_get_contents("{$this->bin}/yt-dlp"))->toContain('2026.02.02.000000');
+        });
+
+        it('downloads nothing when yt-dlp is current', function () use ($latest) {
+            Http::fake($latest('2026.01.01.000000'));
+
+            expect((new UpdaterService)->checkAndUpdateYtdlp())->toBeTrue()
+                ->and(file_exists("{$this->bin}/downloaded"))->toBeFalse();
+        });
+
+        it('keeps the installed yt-dlp when the download fails', function () use ($latest) {
+            Http::fake($latest('2026.02.02.000000'));
+            ($this->program)('curl', 'exit 22');
+
+            expect((new UpdaterService)->checkAndUpdateYtdlp())->toBeFalse()
+                ->and(file_get_contents("{$this->bin}/yt-dlp"))->toContain('2026.01.01.000000');
         });
     });
 
