@@ -13,7 +13,7 @@
         "bump-version": "./scripts/bump-version.sh"
     },
     "imports": {
-        "vite": "npm:vite@^8.4.4",
+        "vite": "npm:vite@^8.4.5",
         "laravel-vite-plugin": "npm:laravel-vite-plugin@^3.2.1",
         "tailwindcss": "npm:tailwindcss@^4.3.5",
         "@tailwindcss/vite": "npm:@tailwindcss/vite@^4.3.5",
@@ -22,7 +22,7 @@
         "axios": "npm:axios@^1.22.0",
         "vidstack": "npm:vidstack@^1.15.7",
         "husky": "npm:husky@^9.1.7",
-        "lint-staged": "npm:lint-staged@^17.7.0",
+        "lint-staged": "npm:lint-staged@^17.7.1",
         "@commitlint/cli": "npm:@commitlint/cli@^21.3.0",
         "@commitlint/config-conventional": "npm:@commitlint/config-conventional@^21.3.0"
     },
