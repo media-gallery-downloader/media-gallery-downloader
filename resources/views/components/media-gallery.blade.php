@@ -19,7 +19,10 @@ $tags = array_values(array_filter((array) ($tags ?? request()->query('tags', [])
 $page = (int) ($page ?? request()->query('page', 1));
 
 // Tags for the filter bar + URL helpers that preserve the current state.
-$allTags = \Spatie\Tags\Tag::all()->sortBy(fn ($t) => mb_strtolower((string) $t->name))->values();
+// Favorites and the tags filtered by are in the row, the others in the
+// section below it.
+$allTags = \App\Support\GalleryListing::tags($tags);
+[$rowTags, $moreTags] = $allTags->partition(fn ($tag) => $tag->is_favorite || in_array($tag->name, $tags, true));
 $tagsQs = $tags ? '&' . http_build_query(['tags' => $tags]) : '';
 $baseParams = array_filter(['sort' => $sort, 'per_page' => $perPage, 'search' => $search], fn ($v) => $v !== null && $v !== '');
 $clearTagsUrl = '?' . http_build_query($baseParams);
@@ -82,6 +85,26 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
         @media (min-width: 640px) {
             .mgd-album-badge { top: 1.875rem; }
         }
+        /* The tag row: chips (tag-chip.blade.php), and the section with all
+           tags, which also shows the stars. */
+        .mgd-tag { display: inline-flex; align-items: stretch; max-width: 100%; overflow: hidden; }
+        .mgd-tag:not(.mgd-tag-active):hover { background: rgb(var(--gray-200)); }
+        .dark .mgd-tag:not(.mgd-tag-active):hover { background: rgb(var(--gray-600)); }
+        .mgd-tag-link { display: flex; align-items: center; min-width: 0; padding: 0.125rem 0.5rem; overflow-wrap: anywhere; }
+        .mgd-tag-star { display: flex; align-items: center; justify-content: center; flex: none; min-width: 1.75rem; min-height: 1.5rem; }
+        .mgd-tag-star[aria-pressed="true"] { color: rgb(var(--primary-600)); }
+        .dark .mgd-tag-star[aria-pressed="true"] { color: rgb(var(--primary-400)); }
+        .mgd-tag-active .mgd-tag-star[aria-pressed] { color: inherit; }
+        .mgd-tag-link:focus-visible, .mgd-tag-star:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 9999px; }
+        .mgd-more-tags { padding-top: 0.5rem; }
+        .mgd-tags-toggle { display: inline-flex; align-items: center; }
+        .mgd-tags:not(.mgd-tags-open) :is(.mgd-tag-star, .mgd-more-tags, .mgd-tags-fewer),
+        .mgd-tags-open .mgd-tags-all { display: none; }
+        @media (max-width: 639.98px), (pointer: coarse) {
+            .mgd-tag-link, .mgd-tag-star, .mgd-tags-toggle { min-height: 2.25rem; }
+            .mgd-tag-link { padding-inline: 0.75rem; }
+            .mgd-tag-star { min-width: 2.5rem; }
+        }
     </style>
     <!-- Controls Section -->
     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 rounded-lg shadow bg-white dark:bg-gray-800 z-10">
@@ -129,22 +152,37 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
         </div>
     </div>
 
-    <!-- Tag filter bar -->
+    <!-- Tag filter bar: favorites in the row, the other tags in the section
+         the button opens. The browser remembers whether it is open. -->
     @if($allTags->isNotEmpty())
-    <div class="flex flex-wrap items-center gap-1.5 px-1">
-        <span class="text-xs font-medium text-gray-700 dark:text-gray-200 mr-1">Tags:</span>
-        @foreach($allTags as $tag)
-        @php $active = in_array($tag->name, $tags, true); @endphp
-        <a href="{{ $tagToggleUrl($tag->name) }}"
-            class="text-xs px-2 py-0.5 rounded-full border transition {{ $active ? 'bg-primary-600 text-white border-primary-600' : 'bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600' }}">
-            {{ $tag->name }}
-        </a>
-        @endforeach
-        @if(!empty($tags))
-        <a href="{{ $clearTagsUrl }}" class="text-xs px-2 py-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 underline">
-            Clear
-        </a>
-        @endif
+    <div data-tag-row class="mgd-tags px-1"
+        x-data="{ open: $persist(false).as('mgd-tags-open') }"
+        x-bind:class="{ 'mgd-tags-open': open }">
+        <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-medium text-gray-700 dark:text-gray-200 mr-1">Tags:</span>
+            @foreach($rowTags as $tag)
+            <x-tag-chip :tag="$tag" :url="$tagToggleUrl($tag->name)" :active="in_array($tag->name, $tags, true)" />
+            @endforeach
+            @if(!empty($tags))
+            <a href="{{ $clearTagsUrl }}" class="mgd-tags-toggle text-xs px-2 py-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 underline">
+                Clear
+            </a>
+            @endif
+            <button type="button" aria-controls="mgd-more-tags" aria-expanded="false"
+                x-bind:aria-expanded="open.toString()"
+                x-on:click="open = ! open"
+                class="mgd-tags-toggle text-xs px-2 py-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 underline">
+                <span class="mgd-tags-all">Show all tags ({{ $allTags->count() }})</span>
+                <span class="mgd-tags-fewer">Show fewer</span>
+            </button>
+        </div>
+        <div id="mgd-more-tags" class="mgd-more-tags">
+            <div class="flex flex-wrap items-center gap-1.5">
+                @foreach($moreTags as $tag)
+                <x-tag-chip :tag="$tag" :url="$tagToggleUrl($tag->name)" />
+                @endforeach
+            </div>
+        </div>
     </div>
     @endif
 
@@ -166,7 +204,7 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                     // it opens: a tile carries no item list of its own.
                     $preview = ['album' => $item->id, 'title' => $item->title, 'count' => $item->itemCount(), 'index' => 0];
                 } else {
-                    $preview = ['url' => $item->url, 'name' => $item->name, 'type' => $item->mime_type];
+                    $preview = ['id' => $item->id, 'url' => $item->url, 'name' => $item->name, 'type' => $item->mime_type, 'file' => $item->file_name];
                 }
             @endphp
             <div
@@ -195,6 +233,7 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                         },
                         checkOverflow() {
                             const el = this.$refs.titleText;
+                            if (!el) return; // the tile is gone, its resize listener isn't
                             this.shouldScroll = el.scrollWidth > el.clientWidth;
                         }
                     }">
@@ -244,7 +283,27 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                         x-data="{
                             isHovering: false,
                             hasThumbnail: {{ $item->thumbnail_path ? 'true' : 'false' }},
-                            videoSrc: '{{ $item->url }}'
+                            videoSrc: '{{ $item->url }}',
+                            stopPreview() {
+                                if (!this.isHovering) return;
+                                this.isHovering = false;
+                                this.$refs.videoElement.pause();
+                                {{-- Release the media resource: pause() alone leaves the
+                                     stream attached, and each hovered card then holds one
+                                     of the browser's ~6 per-origin connections open. With
+                                     enough hovered cards the preview-modal's own video
+                                     request queues forever (endless spinner until a page
+                                     refresh aborts everything). removeAttribute+load() is
+                                     the spec'd way to abort the fetch and free the slot. --}}
+                                this.$refs.videoElement.removeAttribute('src');
+                                this.$refs.videoElement.load();
+                            },
+                            {{-- An update that adds a tile moves the others in the
+                                 page, or removes the last. The browser then sends no
+                                 mouseleave to the one under the pointer. Alpine calls
+                                 destroy() on a removed tile, and on most moved ones;
+                                 mouseover.window below catches the rest. --}}
+                            destroy() { this.stopPreview(); }
                         }"
                         @mouseenter="
                             if (!window.matchMedia('(hover: hover)').matches) return; // touch: no preview, save bandwidth
@@ -256,19 +315,8 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                             $refs.videoElement.currentTime = 0;
                             $refs.videoElement.play().catch(e => console.log('Could not play video:', e))
                         "
-                        @mouseleave="
-                            isHovering = false;
-                            $refs.videoElement.pause();
-                            {{-- Release the media resource: pause() alone leaves the
-                                 stream attached, and each hovered card then holds one
-                                 of the browser's ~6 per-origin connections open. With
-                                 enough hovered cards the preview-modal's own video
-                                 request queues forever (endless spinner until a page
-                                 refresh aborts everything). removeAttribute+load() is
-                                 the spec'd way to abort the fetch and free the slot. --}}
-                            $refs.videoElement.removeAttribute('src');
-                            $refs.videoElement.load();
-                        "
+                        @mouseleave="stopPreview()"
+                        @mouseover.window="if (!$el.contains($event.target)) stopPreview()"
                         @click="$dispatch('open-media-preview', {
                             url: '{{ $item->url }}',
                             name: {{ Js::from($item->name) }},
@@ -318,6 +366,7 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                         }"
                         @mouseenter="isHovering = true"
                         @mouseleave="isHovering = false"
+                        @mouseover.window="if (!$el.contains($event.target)) isHovering = false"
                         @click="$dispatch('open-media-preview', {
                             url: '{{ $item->url }}',
                             name: {{ Js::from($item->name) }},
@@ -428,17 +477,19 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                     <div class="mgd-caption-title text-sm font-medium text-gray-900 dark:text-white truncate mb-1" title="{{ $title }}">{{ $title }}</div>
                     <div class="flex justify-between items-center">
                         <span class="text-xs text-gray-500 dark:text-gray-400 truncate mgd-caption-date">{{ $item->created_at->toDayDateTimeString() }}</span>
-                        <div class="flex space-x-1">
+                        {{-- Buttons and the box around the second one are flex, so
+                             that no line height pushes one icon lower. --}}
+                        <div class="flex items-center space-x-1">
                             <button
                                 type="button"
                                 wire:click.stop="mountAction('{{ $isAlbum ? 'editAlbumInfo' : 'editMediaInfo' }}', { id: {{ $item->id }} })"
                                 @click.stop
                                 title="{{ $isAlbum ? 'Edit album title, source & tags' : 'Edit title, source & tags' }}"
-                                class="text-blue-400 hover:text-blue-300">
+                                class="flex text-blue-400 hover:text-blue-300">
                                 <x-heroicon-m-information-circle class="w-5 h-5" />
                             </button>
                             <!-- Hamburger menu -->
-                            <div class="relative" x-data="{
+                            <div class="relative flex" x-data="{
                                 menuPosition: { top: 0, left: 0 },
                                 updatePosition() {
                                     const rect = this.$refs.menuBtn.getBoundingClientRect();
@@ -452,7 +503,8 @@ $media = \App\Support\GalleryListing::paginate($sort, (int) $perPage, (string) $
                                     type="button"
                                     x-ref="menuBtn"
                                     @click.prevent="updatePosition(); cardMenuOpen = !cardMenuOpen"
-                                    class="text-gray-300 hover:text-white mgd-menu-btn">
+                                    title="Menu"
+                                    class="flex text-gray-300 hover:text-white mgd-menu-btn">
                                     <x-heroicon-m-bars-3 class="w-5 h-5" />
                                 </button>
                                 <template x-teleport="body">

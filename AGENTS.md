@@ -44,8 +44,12 @@ on this repository. This is the single source of truth; tool-specific files
   (`config/queue.php`). Horizon kills a worker it is scaling down once the
   supervisor timeout passes, mid-job or not, and the job then fails as "has
   been attempted too many times". Temp cleanup (`mgd.timeouts.stale_temp`)
-  also has to wait longer than the longest job. Raise a job's `$timeout` and
-  the rest have to follow; `tests/Unit/QueueTimeoutsTest.php` guards the order.
+  also has to wait longer than the longest job, and the download line's
+  `STALE_STARTING_HOURS` (`app/Services/Line/DownloadLine.php`) longer than
+  `retry_after`. Raise a job's `$timeout` and the rest have to follow;
+  `tests/Unit/QueueTimeoutsTest.php` guards the order.
+- Only `DownloadLine::start()` dispatches download jobs, and only outside its
+  lock: on the `sync` queue the job runs at once and takes that lock too.
 - Cookie files under `storage/app/cookies/` are secrets: never render, log or
   copy their contents (only counts, domains and when the login expires).
 - `symfony/filesystem` looks unused, but production needs it: the container's

@@ -609,3 +609,133 @@ describe('Settings Page - Sites', function () {
             ->and($deepest)->toBe(1);
     });
 });
+
+describe('Settings Page - download limits', function () {
+    $saved = function (): array {
+        app()->forgetInstance(MaintenanceSettings::class);
+        $settings = app(MaintenanceSettings::class)->refresh();
+
+        return [$settings->download_simultaneous, $settings->download_wait_min, $settings->download_wait_max];
+    };
+
+    $enter = fn (string $simultaneous, string $min, string $max) => Livewire::test(Settings::class)
+        ->set('data.download_simultaneous', $simultaneous)
+        ->set('data.download_wait_min', $min)
+        ->set('data.download_wait_max', $max)
+        ->call('saveDownloadLimits');
+
+    it('shows the current defaults', function () {
+        Livewire::test(Settings::class)
+            ->assertSee('Default simultaneous downloads (per site)')
+            ->assertSee('Default wait time')
+            ->assertSet('data.download_simultaneous', 1)
+            ->assertSet('data.download_wait_min', 10)
+            ->assertSet('data.download_wait_max', 100);
+    });
+
+    it('saves the default limits', function () use ($saved, $enter) {
+        $enter('10', '0', '3600')->assertHasNoErrors()->assertNotified('Download limits saved');
+
+        expect($saved())->toBe([10, 0, 3600]);
+    });
+
+    it('saves how many downloads run in all, 1 to 10', function () {
+        $page = Livewire::test(Settings::class)
+            ->assertSee('Simultaneous downloads (all sites together)')
+            ->assertSet('data.download_max_running', 4)
+            ->set('data.download_max_running', '7')
+            ->call('saveDownloadLimits')
+            ->assertHasNoErrors();
+        expect(app(MaintenanceSettings::class)->refresh()->download_max_running)->toBe(7);
+
+        foreach (['0', '11', ''] as $wrong) {
+            $page->set('data.download_max_running', $wrong)->call('saveDownloadLimits')->assertHasErrors('data.download_max_running');
+        }
+        expect(app(MaintenanceSettings::class)->refresh()->download_max_running)->toBe(7);
+    });
+
+    it('takes equal waits as a fixed wait', function () use ($saved, $enter) {
+        $enter('1', '7', '7')->assertHasNoErrors();
+
+        expect($saved())->toBe([1, 7, 7]);
+    });
+
+    it('refuses a longest wait below the shortest', function () use ($saved, $enter) {
+        $enter('2', '30', '29')
+            ->assertHasErrors('data.download_wait_max')
+            ->assertSee('The longest wait can\'t be shorter than the shortest.');
+
+        expect($saved())->toBe([1, 10, 100]);
+    });
+
+    it('refuses 0 or 11 simultaneous downloads', function (string $simultaneous) use ($saved, $enter) {
+        $enter($simultaneous, '5', '6')->assertHasErrors('data.download_simultaneous');
+
+        expect($saved())->toBe([1, 10, 100]);
+    })->with(['0', '11', '1.5', '']);
+
+    it('refuses waits that are not whole seconds up to an hour', function (string $min, string $max, string $field) use ($saved, $enter) {
+        $enter('2', $min, $max)->assertHasErrors("data.{$field}");
+
+        expect($saved())->toBe([1, 10, 100]);
+    })->with([
+        ['-1', '5', 'download_wait_min'],
+        ['1.5', '5', 'download_wait_min'],
+        ['', '5', 'download_wait_min'],
+        ['5', '3601', 'download_wait_max'],
+        ['5', '', 'download_wait_max'],
+    ]);
+
+    it('saves nothing else on the page', function () {
+        Livewire::test(Settings::class)
+            ->set('data.ytdlp_extra_args', '--limit-rate 1M')
+            ->call('saveDownloadLimits')
+            ->assertHasNoErrors();
+
+        expect(app(MaintenanceSettings::class)->refresh()->ytdlp_extra_args)->toBe('');
+    });
+
+    it('is not saved by the other save buttons', function (string $button) use ($saved) {
+        fakeYtDlpArgumentHelper();
+
+        Livewire::test(Settings::class)
+            ->set('data.download_simultaneous', '5')
+            ->call($button)
+            ->assertHasNoErrors();
+
+        expect($saved())->toBe([1, 10, 100]);
+    })->with(['saveConfiguration', 'saveNotificationSettings', 'saveYtdlpSchedule']);
+
+    it('leaves the errors of other sections alone', function (string $max) {
+        fakeYtDlpArgumentHelper();
+
+        Livewire::test(Settings::class)
+            ->set('data.caption_languages', ['not a code'])
+            ->call('saveConfiguration')
+            ->assertHasErrors('data.caption_languages')
+            ->set('data.download_wait_max', $max)
+            ->call('saveDownloadLimits')
+            ->assertHasErrors('data.caption_languages');
+    })->with(['saved' => '100', 'refused' => '3601']);
+
+    it('clears its own errors once the values are right', function () use ($enter) {
+        $enter('0', '30', '29')
+            ->assertHasErrors(['data.download_simultaneous', 'data.download_wait_max'])
+            ->set('data.download_simultaneous', '2')
+            ->set('data.download_wait_max', '30')
+            ->call('saveDownloadLimits')
+            ->assertHasNoErrors();
+    });
+
+    it('tells the sites table that the defaults changed', function () use ($enter) {
+        $enter('2', '5', '6')->assertDispatched('download-limits-saved');
+        $enter('0', '5', '6')->assertNotDispatched('download-limits-saved');
+    });
+
+    it('groups the two wait fields under their label, each with its own name', function () {
+        Livewire::test(Settings::class)
+            ->assertSeeHtml('role="group"')
+            ->assertSeeHtml('aria-label="Shortest wait"')
+            ->assertSeeHtml('aria-label="Longest wait"');
+    });
+});

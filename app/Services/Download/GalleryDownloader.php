@@ -8,9 +8,11 @@ use App\Services\GalleryDl\GalleryDlException;
 use App\Services\GalleryDl\GalleryDlItem;
 use App\Services\GalleryDl\GalleryDlPost;
 use App\Services\GalleryDl\GalleryDlRunOptions;
+use App\Support\Cancellation;
 use App\Support\ColumnText;
 use App\Support\Deadline;
 use App\Support\DeadlinePassedException;
+use App\Support\DownloadCancelledException;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -26,6 +28,11 @@ use Throwable;
  *
  * An album is found again by its site key, so a retry, or the same post
  * reached by another URL, only fetches the items it is missing.
+ *
+ * gallery-dl asks up to five times, over about four minutes, for a file the
+ * site refuses with a 429. When the file stays refused, or the site asks to
+ * slow down in another way (see Throttling), an album makes no more requests:
+ * it keeps what it has and leaves the rest for a retry.
  */
 class GalleryDownloader
 {
@@ -39,6 +46,8 @@ class GalleryDownloader
      * @param  (callable(int, int): void)|null  $onItem  called with (items saved, items in the post)
      *
      * @throws GalleryDlException when a single image could not be saved
+     * @throws DownloadCancelledException when the download was cancelled; an
+     *                                    album keeps the items saved until then
      */
     public function download(string $url, GalleryPlan $plan, DownloadOptions $options, ?callable $onItem = null): GalleryResult
     {
@@ -78,6 +87,21 @@ class GalleryDownloader
     private function album(string $url, GalleryDlPost $post, DownloadOptions $options, string $directory, ?callable $onItem): GalleryResult
     {
         $album = $this->findOrCreateAlbum($url, $post);
+
+        try {
+            return $this->fillAlbum($album, $url, $post, $options, $directory, $onItem);
+        } catch (DownloadCancelledException $e) {
+            $this->deleteIfNewAndEmpty($album);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * @param  (callable(int, int): void)|null  $onItem
+     */
+    private function fillAlbum(Album $album, string $url, GalleryDlPost $post, DownloadOptions $options, string $directory, ?callable $onItem): GalleryResult
+    {
         // A saved item is known by its URL key (see GalleryDlItem::key()), so
         // a file URL signed anew since it was saved is not fetched again.
         $present = $album->items()->pluck('source')->all();
@@ -115,13 +139,22 @@ class GalleryDownloader
             $done++;
             $report();
         });
-        $done = $total - count($missing) + count(array_filter($direct, fn (GalleryDlItem $item) => $this->galleryDl->fileFor($item, $directory) !== null));
+        $saved = count(array_filter($direct, fn (GalleryDlItem $item) => $this->galleryDl->fileFor($item, $directory) !== null));
+        $done = $total - count($missing) + $saved;
         $report();
 
         $errors = [];
+        $throttledErrors = [];
         $outOfTime = false;
+        $throttled = self::slowsDown($errorOutput, $saved < count($direct));
 
         foreach ($missing as $item) {
+            app(Cancellation::class)->check();
+
+            if ($item->needsYtDlp() && $throttled) {
+                continue;
+            }
+
             // A yt-dlp item can take long; once the download's time is up,
             // the rest are left for a retry.
             if ($item->needsYtDlp() && app(Deadline::class)->passed()) {
@@ -148,26 +181,37 @@ class GalleryDownloader
                 $name = ColumnText::fit($album->title, ColumnText::STRING - mb_strlen($suffix)).$suffix;
                 $media = $this->storer->store($file, $name, $item->fileUrl(), null, $album, $item->index);
                 CaptionFiles::store($media, $fetched['captions'] ?? []);
+            } catch (DownloadCancelledException $e) {
+                throw $e;
             } catch (DeadlinePassedException) {
                 $outOfTime = true;
             } catch (Throwable $e) {
                 Log::warning('Album item was not saved', ['url' => $url, 'item' => $item->fileUrl(), 'error' => $e->getMessage()]);
-                $errors[] = "Item {$item->index}: ".$e->getMessage();
+                $error = "Item {$item->index}: ".$e->getMessage();
+
+                if (Throttling::detected($e->getMessage())) {
+                    $throttled = true;
+                    $throttledErrors[] = $error;
+                } else {
+                    $errors[] = $error;
+                }
             }
+        }
+
+        if ($throttled && $throttledErrors === []) {
+            $throttledErrors[] = $errorOutput;
         }
 
         if ($outOfTime) {
             array_unshift($errors, 'The download ran out of time; a retry fetches what is missing.');
         }
 
+        // First, so the download's message says the site asked to slow down.
+        $errors = [...$throttledErrors, ...$errors];
+
         $saved = $album->items()->count();
 
-        // An album this run created that ended up with nothing in it would be
-        // a tile with nothing to show; the failed download is retried and
-        // creates it again.
-        if ($saved === 0 && $album->wasRecentlyCreated) {
-            $album->delete();
-
+        if ($this->deleteIfNewAndEmpty($album)) {
             return new GalleryResult(album: null, media: null, saved: 0, expected: $album->expected_count, errors: $errors, failedLinks: $post->failedLinks);
         }
 
@@ -179,6 +223,21 @@ class GalleryDownloader
             errors: $errors,
             failedLinks: $post->failedLinks,
         );
+    }
+
+    /**
+     * An album this run created that ended up with nothing in it would be a
+     * tile with nothing to show; a retry creates it again.
+     */
+    private function deleteIfNewAndEmpty(Album $album): bool
+    {
+        if (! $album->wasRecentlyCreated || $album->items()->exists()) {
+            return false;
+        }
+
+        $album->delete();
+
+        return true;
     }
 
     private function findOrCreateAlbum(string $url, GalleryDlPost $post): Album
@@ -204,7 +263,8 @@ class GalleryDownloader
 
     /**
      * Download $items with gallery-dl: one run per page they were listed
-     * from, with that page's site settings. Returns the runs' error output.
+     * from, with that page's site settings, until a run is throttled. Returns
+     * the runs' error output.
      *
      * @param  list<GalleryDlItem>  $items
      * @param  (callable(int): void)|null  $onFile
@@ -220,15 +280,29 @@ class GalleryDownloader
         $errors = [];
 
         foreach ($bySource as $source => $sourceItems) {
-            $errors[] = $this->siteSettings->apply(
+            $errors[] = $error = $this->siteSettings->apply(
                 $source,
                 $options,
                 $directory,
                 fn (GalleryDlRunOptions $runOptions) => $this->galleryDl->download($source, $sourceItems, $directory, $runOptions, $onFile),
             );
+
+            if (self::slowsDown($error, array_any($sourceItems, fn (GalleryDlItem $item) => $this->galleryDl->fileFor($item, $directory) === null))) {
+                break;
+            }
         }
 
         return implode('; ', array_filter($errors));
+    }
+
+    /**
+     * Whether the site asks to slow down, from a gallery-dl run's error. One
+     * that wasn't ended for it may have been refused a file and got it on a
+     * later try, so that counts only when files are missing.
+     */
+    private static function slowsDown(string $error, bool $filesMissing): bool
+    {
+        return str_contains($error, GalleryDl::ASKED_TO_SLOW_DOWN) || ($filesMissing && Throttling::detected($error));
     }
 
     /**

@@ -1,18 +1,34 @@
 <?php
 
+use App\Services\Download\Throttling;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\GalleryDl\GalleryDlException;
 use App\Services\GalleryDl\GalleryDlItem;
 use App\Services\GalleryDl\GalleryDlPost;
 use App\Services\GalleryDl\GalleryDlRunOptions;
 use App\Services\GalleryDl\GalleryDlUnsupportedUrlException;
+use App\Support\Cancellation;
 use App\Support\Deadline;
+use App\Support\DownloadCancelledException;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
+// Against a throwaway storage directory: in the dev container storage/ is
+// the live app storage, and PHP's own temp directory is in there too.
+beforeEach(function () {
+    $this->storageDir = storage_path('framework/testing/gallerydl_'.str_replace('.', '', uniqid('', true)));
+    app()->useStoragePath($this->storageDir);
+    mkdir(storage_path('app/temp'), 0755, true);
+});
+
+afterEach(function () {
+    File::deleteDirectory($this->storageDir);
+});
+
 function galleryWorkDir(): string
 {
-    $dir = sys_get_temp_dir().'/mgd-gallerydl-test-'.uniqid();
+    $dir = storage_path('app/temp/gallerydl_'.uniqid());
     mkdir($dir);
 
     return $dir;
@@ -179,6 +195,30 @@ describe('GalleryDl', function () {
             });
     });
 
+    it('says what gallery-dl last reported when it ran out of time', function () {
+        // It can go on past the time limit at a site that slows it down. Then
+        // the error is all that says so.
+        config(['mgd.timeouts.metadata' => 1, 'mgd.timeouts.download' => 1]);
+        app()->instance(GalleryDl::class, new GalleryDl(fn (array $command) => new Process([
+            PHP_BINARY, '-r', 'fwrite(STDERR, "[urllib3][debug] retrying\n[twitter][warning] socks5://me:hunter22@proxy.example:1080 is slow\n[deviantart][warning] API responded with 429 Too Many Requests. Using 9s delay.\n"); sleep(5);',
+        ])));
+        $url = 'https://www.reddit.com/r/x/comments/1yijy9d/y/';
+        $items = GalleryDlPost::fromJson(galleryDlFixture('reddit-gallery'), $url)->items;
+        $options = new GalleryDlRunOptions(proxy: 'socks5://me:hunter22@proxy.example:1080');
+
+        $errors = [app(GalleryDl::class)->download($url, $items, galleryWorkDir(), $options)];
+        try {
+            app(GalleryDl::class)->listPost($url, $options, galleryWorkDir());
+        } catch (GalleryDlException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        expect($errors)->toHaveCount(2)->each(fn ($error) => $error
+            ->toContain('exceeded the timeout of 1 seconds. gallery-dl last reported: socks5://me:***@proxy.example:1080 is slow; API responded with 429 Too Many Requests. Using 9s delay.')
+            ->not->toContain('hunter22')
+            ->and(Throttling::detected($error->value))->toBeTrue());
+    });
+
     it('keeps a proxy password out of a download\'s error output', function () {
         fakeGalleryDlProcesses([['stderr' => "[downloader.http][error] ProxyError: socks5://me:hunter22@proxy.example:1080 refused\n", 'exit' => 1]]);
         $post = GalleryDlPost::fromJson(galleryDlFixture('reddit-gallery'), 'https://www.reddit.com/r/x/comments/1yijy9d/y/');
@@ -187,6 +227,17 @@ describe('GalleryDl', function () {
         $error = app(GalleryDl::class)->download('https://www.reddit.com/r/x/comments/1yijy9d/y/', [$post->items[0]], galleryWorkDir(), $options);
 
         expect($error)->toContain('ProxyError')->not->toContain('hunter22');
+    });
+
+    it('reports a cancel as one, not as a gallery-dl failure', function () {
+        $commands = fakeGalleryDlProcesses([[]]);
+        // No run token, so not (or no longer) a running download.
+        app()->instance(Cancellation::class, Cancellation::for('dl-1', ''));
+        $url = 'https://www.reddit.com/r/x/comments/1yijy9d/y/';
+        $items = GalleryDlPost::fromJson(galleryDlFixture('reddit-gallery'), $url)->items;
+
+        expect(fn () => app(GalleryDl::class)->listPost($url, GalleryDlRunOptions::none(), galleryWorkDir()))->toThrow(DownloadCancelledException::class)
+            ->and(fn () => app(GalleryDl::class)->download($url, $items, galleryWorkDir(), GalleryDlRunOptions::none()))->toThrow(DownloadCancelledException::class);
     });
 
     it('downloads only the chosen items into a flat directory', function () {
@@ -386,6 +437,222 @@ describe('GalleryDl with the real program', function () {
         $check->mustRun();
 
         expect(trim($check->getOutput()))->toBe('proxy tried');
+    });
+});
+
+/**
+ * A GalleryDl whose every run is the PHP code $code, in the run's directory.
+ * It is run from a file, as an error can quote the whole command line.
+ */
+function galleryDlRunning(string $code): GalleryDl
+{
+    file_put_contents($file = storage_path('app/'.uniqid().'.php'), "<?php {$code}");
+
+    return new GalleryDl(fn (array $command) => new Process([PHP_BINARY, $file]));
+}
+
+/** PHP code that writes gallery-dl's log line $line. */
+function logging(string $line, string $end = "\n"): string
+{
+    return 'fwrite(STDERR, '.var_export($line.$end, true).');';
+}
+
+/**
+ * The error of a listing, and that of a download of the same post's items.
+ *
+ * @return array{?string, string}
+ */
+function errorsOfRuns(GalleryDl $galleryDl, ?GalleryDlRunOptions $options = null): array
+{
+    $url = 'https://www.reddit.com/r/x/comments/1yijy9d/y/';
+    $items = GalleryDlPost::fromJson(galleryDlFixture('reddit-gallery'), $url)->items;
+    $options ??= GalleryDlRunOptions::none();
+    $listing = null;
+
+    try {
+        $galleryDl->listPost($url, $options, galleryWorkDir());
+    } catch (GalleryDlException $e) {
+        $listing = $e->getMessage();
+    }
+
+    return [$listing, $galleryDl->download($url, $items, galleryWorkDir(), $options)];
+}
+
+const GALLERY_DL_WAITS = '[cyberdrop][info] Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)';
+
+const FACEBOOK_PHOTO_WITHOUT_ADDRESS = "[facebook][warning] Failed to find photo download URL for https://www.facebook.com/photo/?fbid=12&set=pcb.1. Retrying in 60.0 seconds.\n"
+    .'[facebook][info] Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)';
+
+describe('GalleryDl when gallery-dl says a site asks to slow down', function () {
+    beforeEach(fn () => config(['mgd.timeouts.metadata' => 5, 'mgd.timeouts.download' => 5]));
+
+    it('ends the run, whatever gallery-dl makes of it', function (string $code, string $reported) {
+        $listing = 'echo '.var_export(galleryDlFixture('reddit-gallery'), true).';';
+
+        expect(errorsOfRuns(galleryDlRunning(str_replace('LISTING;', $listing, $code))))->toBe([
+            "gallery-dl could not read the post: The site asks to slow down (Too Many Requests). gallery-dl reported: {$reported}",
+            "The site asks to slow down (Too Many Requests). gallery-dl reported: {$reported}",
+        ]);
+    })->with([
+        // An extractor can catch the error and go on with the next item: the
+        // listing is then shorter, and nothing in it says so.
+        'and goes on without what it was refused' => [logging(GALLERY_DL_WAITS).'usleep(100000); LISTING;', 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+        'and ends by itself' => ['LISTING;'.logging(GALLERY_DL_WAITS), 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+        'and ends by itself with an error' => [logging(GALLERY_DL_WAITS).'exit(4);', 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+        'until a limit is over' => [logging('[reddit][info] Waiting for 8 minutes until 12:00:00 (rate limit)').'sleep(20);', 'Waiting for 8 minutes until 12:00:00 (rate limit)'],
+        'in two pieces' => [logging(substr(GALLERY_DL_WAITS, 0, 40), '').'usleep(100000);'.logging(substr(GALLERY_DL_WAITS, 40)).'sleep(20);', 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+        'between other lines' => [logging("[reddit][warning] Post is gone\n".GALLERY_DL_WAITS."\n[reddit][warning] Another one is gone").'sleep(20);', 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+        'about a file, before its last try' => [logging("[downloader.http][warning] '429 ' for 'https://i.redd.it/a.jpg' (5/6)").'sleep(20);', "'429 ' for 'https://i.redd.it/a.jpg' (5/6)"],
+        'about a file\'s last try' => [logging("[downloader.http][warning] '429 ' for 'https://i.redd.it/a.jpg' (6/6)").'sleep(20);', "'429 ' for 'https://i.redd.it/a.jpg' (6/6)"],
+        'after a photo without an address' => [logging(FACEBOOK_PHOTO_WITHOUT_ADDRESS).'usleep(100000);'.logging(GALLERY_DL_WAITS).'sleep(20);', 'Waiting for 1 minutes until 12:00:00 (429 Too Many Requests)'],
+    ]);
+
+    it('lets a run go on that was not asked to', function (string $line) {
+        $listing = 'echo '.var_export(galleryDlFixture('reddit-gallery'), true).';';
+
+        expect(errorsOfRuns(galleryDlRunning(logging($line).$listing)))->toBe([null, '']);
+    })->with([
+        'a file it still tries again' => "[downloader.http][warning] '429 Too Many Requests' for 'https://i.redd.it/a.jpg' (4/6)",
+        'a file refused for another reason' => "[downloader.http][warning] '503 Service Unavailable' for 'https://i.redd.it/a.jpg' (6/6)",
+        'a wait for something else' => '[deviantart][info] Waiting for 5 minutes until 12:00:00 (CloudFront block)',
+        'a title with the words' => "[reddit][warning] Nothing in '[info] Waiting for 8 minutes until 12:00:00 (rate limit)'",
+        'an address with the words' => "[downloader.http][warning] '404 Not Found' for 'https://i.redd.it/'429 (5/6)",
+        'a photo without an address' => FACEBOOK_PHOTO_WITHOUT_ADDRESS,
+        'two photos without an address' => FACEBOOK_PHOTO_WITHOUT_ADDRESS."\n".FACEBOOK_PHOTO_WITHOUT_ADDRESS,
+    ]);
+
+    it('never takes a post\'s own text for it', function () {
+        $listing = str_replace('Shakira', '\n'.GALLERY_DL_WAITS.'\n', galleryDlFixture('reddit-gallery'), $replaced);
+
+        expect($replaced)->toBeGreaterThan(0)
+            ->and(errorsOfRuns(galleryDlRunning('echo '.var_export($listing, true).';')))->toBe([null, '']);
+    });
+
+    it('does not take a photo without an address for it when the run fails later', function (string $end) {
+        config(['mgd.timeouts.metadata' => 1, 'mgd.timeouts.download' => 1]);
+        $galleryDl = galleryDlRunning(logging(FACEBOOK_PHOTO_WITHOUT_ADDRESS).$end);
+
+        expect(errorsOfRuns($galleryDl))->each(fn ($error) => $error
+            ->toContain('Failed to find photo download URL')
+            ->and(Throttling::detected($error->value))->toBeFalse());
+    })->with(['at its time limit' => 'sleep(5);', 'with an error' => 'echo "["; exit(4);']);
+
+    it('hides the secrets of what gallery-dl reported', function () {
+        $options = new GalleryDlRunOptions(proxy: 'socks5://me:hunter22@proxy.example:1080');
+        $galleryDl = galleryDlRunning(logging("[downloader.http][warning] '429 Too Many Requests' for 'socks5://me:hunter22@proxy.example:1080' (5/6)").'sleep(20);');
+
+        expect(errorsOfRuns($galleryDl, $options))->each->toContain("'429 Too Many Requests' for 'socks5://me:***@proxy.example:1080' (5/6)")->not->toContain('hunter22');
+    });
+
+    it('ends the programs gallery-dl started, too', function () {
+        $directory = galleryWorkDir();
+        $galleryDl = galleryDlRunning('$child = proc_open(["sleep", "60"], [], $pipes); file_put_contents("child", proc_get_status($child)["pid"]);'.logging(GALLERY_DL_WAITS).'sleep(60);');
+
+        expect(fn () => $galleryDl->listPost('https://imgur.com/a/x', GalleryDlRunOptions::none(), $directory))->toThrow(GalleryDlException::class, 'slow down');
+
+        $child = (int) file_get_contents($directory.'/child');
+        for ($i = 0; $i < 100 && programRuns($child); $i++) {
+            usleep(10_000);
+        }
+        expect($child)->toBeGreaterThan(0)->and(programRuns($child))->toBeFalse();
+    });
+});
+
+// The installed gallery-dl with mgd's own settings, at a site on this computer.
+describe('GalleryDl at a site that answers 429', function () {
+    beforeEach(function () {
+        is_file(GalleryDl::WHEEL_PATH) || $this->markTestSkipped('gallery-dl is not installed');
+
+        // It prints its port, then the path of every request. Two of
+        // gallery-dl's extractors take any address: moebooru, and mastodon,
+        // where a post can have several files.
+        $this->site = new Process(['python3', '-I', '-u', '-c', <<<'PYTHON'
+            import base64, collections, http.server, json, time
+
+            GIF = base64.b64decode("R0lGODlhAQABAAAAACw=")
+            asked = collections.Counter()
+
+            class Site(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    path = self.path.split("?")[0]
+                    print(path)
+                    asked[path] += 1
+                    if path == "/api/v1/statuses/1":
+                        files = [{"id": n, "url": f"http://{self.headers['Host']}/{n}.gif"} for n in ("fine", "refused-once", "refused", "last")]
+                        self.answer(200, json.dumps({
+                            "id": "1", "created_at": "2026-01-01T00:00:00", "account": {"acct": "me", "username": "me"},
+                            "reblog": None, "in_reply_to_id": None, "tags": [], "media_attachments": files,
+                        }).encode())
+                    elif path == "/refused.gif" or path == "/refused-once.gif" and asked[path] == 1 or not path.endswith(".gif"):
+                        self.answer(429)
+                    else:
+                        self.answer(200, GIF)
+
+                def answer(self, status, body=b""):
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-RateLimit-Reset", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 480)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.HTTPServer(("127.0.0.1", 0), Site)
+            print(server.server_port)
+            server.serve_forever()
+            PYTHON]);
+        $this->site->start();
+        $this->site->waitUntil(fn (string $type, string $output) => str_contains($output, "\n"));
+        $this->address = 'http://127.0.0.1:'.trim($this->site->getIncrementalOutput());
+
+        // Only the time between two tries of a file is cut. It is 0.1 seconds
+        // after the fourth, and 10 after the fifth, so that the run is
+        // stopped before the sixth, as after a minute.
+        app()->instance(GalleryDl::class, new GalleryDl(fn (array $command) => new Process(
+            [array_shift($command), '-o', 'downloader.sleep-429=exp:100=0.0000001', '-o', 'downloader.sleep-retries=0.001', ...$command],
+            null,
+            ['XDG_CACHE_HOME' => $this->storageDir],
+        )));
+    });
+
+    afterEach(fn () => ($this->site ?? null)?->stop(0));
+
+    it('gives up on a listing at once', function (string $post, string $asked) {
+        // Far below the time limit, and below gallery-dl's own wait.
+        config(['mgd.timeouts.metadata' => 20]);
+
+        expect(fn () => app(GalleryDl::class)->listPost(sprintf($post, $this->address), GalleryDlRunOptions::none(), galleryWorkDir()))
+            ->toThrow(fn (GalleryDlException $e) => expect($e->getMessage())->not->toContain('timeout')->and(Throttling::detected($e->getMessage()))->toBeTrue());
+
+        expect($this->site->getIncrementalOutput())->toBe("{$asked}\n");
+    })->with([
+        'a plain 429' => ['moebooru:%s/post/show/1', '/post.json'],
+        'one that says when to come back' => ['mastodon:%s/@me/2', '/api/v1/statuses/2'],
+    ]);
+
+    it('tries a refused file again, and stops at the one that stays refused', function () {
+        $url = "mastodon:{$this->address}/@me/1";
+        $directory = galleryWorkDir();
+        $post = app(GalleryDl::class)->listPost($url, GalleryDlRunOptions::none(), $directory);
+        $this->site->getIncrementalOutput();
+
+        $error = app(GalleryDl::class)->download($url, $post->items, $directory, GalleryDlRunOptions::none());
+
+        expect(Throttling::detected($error))->toBeTrue()
+            ->and(array_count_values(explode("\n", trim($this->site->getIncrementalOutput()))))->toBe([
+                '/api/v1/statuses/1' => 1, '/fine.gif' => 1, '/refused-once.gif' => 2, '/refused.gif' => 5,
+            ])
+            ->and(array_map(fn (GalleryDlItem $item) => app(GalleryDl::class)->fileFor($item, $directory) !== null, $post->items))->toBe([true, true, false, false]);
+    });
+
+    it('reports nothing when every file came after all', function () {
+        $url = "mastodon:{$this->address}/@me/1";
+        $directory = galleryWorkDir();
+        $items = array_slice(app(GalleryDl::class)->listPost($url, GalleryDlRunOptions::none(), $directory)->items, 0, 2);
+
+        expect(app(GalleryDl::class)->download($url, $items, $directory, GalleryDlRunOptions::none()))->toBe('')
+            ->and(array_filter($items, fn (GalleryDlItem $item) => app(GalleryDl::class)->fileFor($item, $directory) === null))->toBe([]);
     });
 });
 

@@ -9,6 +9,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Spatie\Tags\Tag;
 
 /**
  * The gallery's entries: standalone media and albums in one sorted, searched,
@@ -44,6 +45,37 @@ class GalleryListing
             ->paginate($perPage, ['*'], 'page', $page);
 
         return $rows->setCollection(self::hydrate($rows->getCollection()->all()));
+    }
+
+    /**
+     * The highest ids among the entries, 0 when there are none. An album
+     * counts from its first item on, like in the list.
+     *
+     * @return array{media: int, album: int}
+     */
+    public static function newest(): array
+    {
+        return [
+            'media' => (int) Media::query()->standalone()->max('id'),
+            'album' => (int) Media::query()->max('album_id'),
+        ];
+    }
+
+    /**
+     * The tags to show above the gallery, by name: those on any media or
+     * album, and those of $selected, the names it is filtered by.
+     *
+     * @param  array<int, string>  $selected
+     * @return Collection<int, Tag>
+     */
+    public static function tags(array $selected = []): Collection
+    {
+        $used = DB::table('taggables')->distinct()->pluck('tag_id')->flip();
+
+        return Tag::all()
+            ->filter(fn (Tag $tag) => $used->has($tag->id) || in_array($tag->name, $selected, true))
+            ->sortBy(fn (Tag $tag) => mb_strtolower((string) $tag->name))
+            ->values();
     }
 
     /**

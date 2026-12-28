@@ -6,6 +6,7 @@ use App\Models\Album;
 use App\Models\Media;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\InvalidYtDlpArgumentsException;
+use App\Services\Download\PastedLinks;
 use App\Services\Download\YtDlpArguments;
 use App\Services\DownloadService;
 use App\Services\UploadService;
@@ -17,9 +18,11 @@ use Filament\Forms\Contracts\HasForms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Spatie\Tags\Tag;
@@ -70,6 +73,14 @@ class Home extends Page implements HasForms
 
     /** Whether the one-off yt-dlp arguments section under the URL is open. */
     public bool $showDownloadOptions = false;
+
+    /**
+     * What checkLinks() found in the URL field; null while it is empty.
+     *
+     * @var array{links: int, new: int, repeated: int, owned: int, waiting: int, ignored: list<string>, ignored_count: int, playlists: int, sites: array<string, int>, text: string}|null
+     */
+    #[Locked]
+    public ?array $pasted = null;
 
     /**
      * No page header: the "Home" heading only repeated the nav label and cost
@@ -148,6 +159,7 @@ class Home extends Page implements HasForms
                 ]);
                 $media->syncTags($data['tags'] ?? []);
 
+                $this->dispatch('media-renamed', kind: 'media', id: $media->id, name: $media->name);
                 Notification::make()->title('Media updated')->success()->send();
             });
     }
@@ -197,6 +209,7 @@ class Home extends Page implements HasForms
                 $album->update(['title' => $data['title'], ...$this->editedSource($data)]);
                 $album->syncTags($data['tags'] ?? []);
 
+                $this->dispatch('media-renamed', kind: 'album', id: $album->id, name: $album->title);
                 Notification::make()->title('Album updated')->success()->send();
             });
     }
@@ -320,21 +333,50 @@ class Home extends Page implements HasForms
     }
 
     /**
-     * The "Start Download" button: queue the URL with the one-off
+     * Look at what was pasted, for the notes under the field and the button's
+     * label. startDownload() checks it again.
+     */
+    public function checkLinks(): void
+    {
+        $text = trim((string) ($this->data['url'] ?? ''));
+        $this->pasted = $text === '' ? null : PastedLinks::check($text)->summary() + ['text' => $text];
+    }
+
+    /**
+     * A single link the library holds: the button then asks for it again.
+     */
+    private function onlyOwned(): bool
+    {
+        return $this->pasted !== null && $this->pasted['links'] === 1 && $this->pasted['owned'] === 1;
+    }
+
+    private function downloadLabel(): string
+    {
+        return match (true) {
+            $this->onlyOwned() => 'Download again',
+            ($this->pasted['new'] ?? 0) > 1 => "Download {$this->pasted['new']} links",
+            default => 'Start Download',
+        };
+    }
+
+    /**
+     * The "Start Download" button: queue the links with the one-off
      * arguments. They are checked first, so a mistake shows up here rather
-     * than as a failed download. They stay filled in for the next URL.
+     * than as a failed download. They stay filled in for the next links.
      */
     public function startDownload(): void
     {
-        $url = trim((string) ($this->data['url'] ?? ''));
+        $text = trim((string) ($this->data['url'] ?? ''));
 
-        if ($url === '') {
+        if ($text === '') {
             Notification::make()->title('Error')->body('URL is required')->danger()->send();
 
             return;
         }
 
-        if (! filter_var($url, FILTER_VALIDATE_URL)) {
+        $links = PastedLinks::check($text);
+
+        if ($links->first === null) {
             Notification::make()->title('Error')->body('Please enter a valid URL')->danger()->send();
 
             return;
@@ -351,12 +393,41 @@ class Home extends Page implements HasForms
             return;
         }
 
-        $this->addToDownloadQueue($url, $options);
+        // Only once the button has said "Download again".
+        $again = $this->onlyOwned() && $this->pasted['text'] === $text;
+        $urls = $again && $links->owned === 1 ? [$links->first] : $links->new;
+
+        if ($urls === []) {
+            $this->checkLinks();
+            Notification::make()
+                ->title($links->waiting > 0 ? 'Already in the queue' : 'Already in your library')
+                ->body($this->onlyOwned() ? 'Press "Download again" to download it once more.' : null)
+                ->info()
+                ->send();
+
+            return;
+        }
+
+        if (count($urls) === 1) {
+            $this->addToDownloadQueue($urls[0], $options);
+            $body = 'URL: '.$urls[0];
+        } else {
+            try {
+                $added = app(DownloadService::class)->downloadList('List of '.count($urls).' links', $urls, $options);
+            } catch (LockTimeoutException) {
+                Notification::make()->title('The queue is busy. Try again in a moment.')->warning()->send();
+
+                return;
+            }
+            $body = "{$added} links";
+        }
+
         $this->data['url'] = null;
+        $this->pasted = null;
 
         Notification::make()
             ->title('Added to download queue')
-            ->body('URL: '.$url)
+            ->body($body)
             ->info()
             ->send();
     }
@@ -440,16 +511,31 @@ class Home extends Page implements HasForms
                         ->extraAttributes(['class' => 'mgd-download-row'])
                         ->visible(fn (): bool => $this->intakeMode === 'download')
                         ->schema([
-                            Forms\Components\TextInput::make('url')
+                            Forms\Components\Textarea::make('url')
                                 ->hiddenLabel()
-                                ->placeholder('Enter video or gallery URL')
-                                ->url()
-                                ->required()
-                                // Enter starts the download. The form itself can't
-                                // submit on Enter: the gallery's search box makes it
-                                // a multi-field form without a submit button.
-                                ->extraInputAttributes(['x-on:keydown.enter.prevent' => '$wire.startDownload()'])
-                                ->columnSpan(['default' => 10, 'sm' => 9]),
+                                ->placeholder('Paste a link, or a list with one link per line')
+                                ->rows(3)
+                                // Enter starts what the field holds, Shift+Enter
+                                // adds a line. The check reads the library, so it
+                                // waits for a pause, and for a change that matters.
+                                ->extraInputAttributes([
+                                    'inputmode' => 'url',
+                                    'autocapitalize' => 'off',
+                                    'spellcheck' => 'false',
+                                    'enterkeyhint' => 'go',
+                                    'x-on:keydown.enter' => <<<'JS'
+                                        if (! $event.shiftKey && ! $event.isComposing) {
+                                            $event.preventDefault();
+                                            $wire.startDownload();
+                                        }
+                                        JS,
+                                    'x-on:input.debounce.600ms' => <<<'JS'
+                                        if ($el.value.trim() !== ($wire.pasted?.text ?? '')) {
+                                            $wire.checkLinks();
+                                        }
+                                        JS,
+                                ])
+                                ->columnSpan(['default' => 10, 'sm' => 8]),
                             Forms\Components\Actions::make([
                                 Forms\Components\Actions\Action::make('downloadOptions')
                                     ->label('Extra yt-dlp arguments for this download')
@@ -462,11 +548,14 @@ class Home extends Page implements HasForms
                             ])->alignCenter()->columnSpan(['default' => 2, 'sm' => 1]),
                             Forms\Components\Actions::make([
                                 Forms\Components\Actions\Action::make('download')
-                                    ->label('Start Download')
+                                    ->label(fn (): string => $this->downloadLabel())
                                     ->icon('heroicon-m-cloud-arrow-down')
                                     ->action(fn () => $this->startDownload()),
-                            ])->fullWidth()->columnSpan(['default' => 12, 'sm' => 2]),
+                            ])->fullWidth()->columnSpan(['default' => 12, 'sm' => 3]),
                         ]),
+                    Forms\Components\View::make('filament.forms.pasted-links')
+                        ->visible(fn (): bool => $this->intakeMode === 'download')
+                        ->viewData(['pasted' => $this->pasted]),
                     // The gear's section: one-off yt-dlp arguments below the URL.
                     Forms\Components\Grid::make(['default' => 12])
                         ->visible(fn (): bool => $this->intakeMode === 'download' && $this->showDownloadOptions)
@@ -538,21 +627,9 @@ class Home extends Page implements HasForms
         ])->statePath('data')->columns(12);
     }
 
-    public function getPollingInterval(): ?string
+    /** The star of a tag in the gallery's tag row; favorites are the same for everyone. */
+    public function setTagFavorite(int $id, bool $favorite): void
     {
-        // Each poll re-runs the full gallery query, so only poll quickly while
-        // there is active work; back off substantially when the queues are idle.
-        $items = array_merge(
-            app(DownloadService::class)->getQueue(),
-            app(UploadService::class)->getQueue(),
-        );
-
-        foreach ($items as $item) {
-            if (in_array($item['status'] ?? '', ['queued', 'downloading', 'processing'], true)) {
-                return '3s';
-            }
-        }
-
-        return '15s';
+        Tag::query()->whereKey($id)->update(['is_favorite' => $favorite]);
     }
 }

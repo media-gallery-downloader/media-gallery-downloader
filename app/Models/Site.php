@@ -12,14 +12,18 @@ use Illuminate\Support\Facades\File;
 /**
  * Download settings for one site: the domains it covers (a URL matches when
  * its host is one of them or a subdomain of one), its yt-dlp extra
- * arguments, and its cookies. Cookies live in a file (cookiesPath()) because
- * yt-dlp reads them from, and writes refreshed ones back to, a file.
+ * arguments, its download limits, and its cookies. Cookies live in a file
+ * (cookiesPath()) because yt-dlp reads them from, and writes refreshed ones
+ * back to, a file.
  *
  * @property int $id
  * @property string $name
  * @property list<string> $domains
  * @property string|null $extra_args
  * @property bool $combine_args
+ * @property int|null $simultaneous_downloads
+ * @property int|null $wait_min seconds
+ * @property int|null $wait_max seconds
  * @property Carbon|null $cookies_updated_at
  */
 class Site extends Model
@@ -29,6 +33,9 @@ class Site extends Model
         'domains',
         'extra_args',
         'combine_args',
+        'simultaneous_downloads',
+        'wait_min',
+        'wait_max',
     ];
 
     protected $attributes = [
@@ -38,6 +45,9 @@ class Site extends Model
 
     protected $casts = [
         'combine_args' => 'boolean',
+        'simultaneous_downloads' => 'integer',
+        'wait_min' => 'integer',
+        'wait_max' => 'integer',
         'cookies_updated_at' => 'datetime',
     ];
 

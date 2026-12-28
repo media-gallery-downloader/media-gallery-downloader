@@ -2,9 +2,12 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Forms\DownloadLimitFields;
 use App\Livewire\ManageSites;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Line\DownloadLine;
+use App\Services\Line\SiteLimits;
 use App\Services\MaintenanceService;
 use App\Settings\MaintenanceSettings;
 use Carbon\Carbon;
@@ -18,6 +21,7 @@ use Filament\Pages\Page;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -47,6 +51,10 @@ class Settings extends Page implements HasForms
             'captions_enabled' => $settings->captions_enabled,
             'caption_languages' => $settings->caption_languages,
             'captions_own_language' => $settings->captions_own_language,
+            'download_max_running' => $settings->download_max_running,
+            'download_simultaneous' => $settings->download_simultaneous,
+            'download_wait_min' => $settings->download_wait_min,
+            'download_wait_max' => $settings->download_wait_max,
             'ytdlp_schedule_time' => $settings->ytdlp_schedule_time,
             'deno_schedule_time' => $settings->deno_schedule_time ?? null,
             'gallerydl_schedule_time' => $settings->gallerydl_schedule_time ?? null,
@@ -139,6 +147,57 @@ class Settings extends Page implements HasForms
         $settings->save();
 
         Notification::make()->title('Configuration saved')->success()->send();
+    }
+
+    /**
+     * The limits for every site that doesn't set its own. Waiting downloads
+     * pick them up at the line's next check.
+     */
+    public function saveDownloadLimits(): void
+    {
+        // Added to the error bag one by one: validate() and a thrown
+        // ValidationException would both drop the other sections' errors.
+        $this->resetErrorBag(['data.download_max_running', 'data.download_simultaneous', 'data.download_wait_min', 'data.download_wait_max']);
+
+        $wait = ['required', 'integer', 'between:0,'.SiteLimits::MAX_WAIT_SECONDS];
+
+        $validator = Validator::make(['data' => $this->data], [
+            'data.download_max_running' => ['required', 'integer', 'between:1,'.SiteLimits::MAX_SIMULTANEOUS],
+            'data.download_simultaneous' => ['required', 'integer', 'between:1,'.SiteLimits::MAX_SIMULTANEOUS],
+            'data.download_wait_min' => $wait,
+            'data.download_wait_max' => [...$wait, DownloadLimitFields::notShorterThan($this->data['download_wait_min'] ?? null)],
+        ], attributes: [
+            'data.download_max_running' => 'simultaneous downloads (all sites)',
+            'data.download_simultaneous' => 'default simultaneous downloads',
+            'data.download_wait_min' => 'shortest wait',
+            'data.download_wait_max' => 'longest wait',
+        ]);
+
+        if ($validator->fails()) {
+            foreach ($validator->errors()->messages() as $key => $messages) {
+                $this->addError($key, $messages[0]);
+            }
+
+            return;
+        }
+
+        $data = $validator->validated()['data'];
+
+        $settings = app(MaintenanceSettings::class);
+
+        $settings->download_max_running = (int) $data['download_max_running'];
+        $settings->download_simultaneous = (int) $data['download_simultaneous'];
+        $settings->download_wait_min = (int) $data['download_wait_min'];
+        $settings->download_wait_max = (int) $data['download_wait_max'];
+        $settings->save();
+
+        // A higher number may let the next ones start.
+        app(DownloadLine::class)->start();
+
+        // The sites table is its own component, and shows the defaults.
+        $this->dispatch('download-limits-saved');
+
+        Notification::make()->title('Download limits saved')->success()->send();
     }
 
     /**
@@ -639,9 +698,31 @@ class Settings extends Page implements HasForms
                 ->columnSpanFull(),
 
             Section::make('Sites')
-                ->description('Cookies and extra yt-dlp arguments for specific sites. A download uses the site whose domain matches its URL, subdomains included; URLs no site covers get no cookies.')
+                ->description('Download limits, cookies and extra yt-dlp arguments for specific sites. A download uses the site whose domain matches its URL, subdomains included; URLs no site covers get the default limits and no cookies.')
                 ->collapsible()
                 ->schema([
+                    DownloadLimitFields::simultaneous('download_max_running')
+                        ->label('Simultaneous downloads (all sites together)')
+                        ->required(),
+                    DownloadLimitFields::row(
+                        DownloadLimitFields::simultaneous('download_simultaneous')
+                            ->label('Default simultaneous downloads (per site)')
+                            ->required(),
+                        DownloadLimitFields::waitTime(
+                            'Default wait time',
+                            Forms\Components\TextInput::make('download_wait_min')->required(),
+                            Forms\Components\TextInput::make('download_wait_max')->required(),
+                        ),
+                    ),
+
+                    Forms\Components\Actions::make([
+                        Forms\Components\Actions\Action::make('save_download_limits')
+                            ->label('Save')
+                            ->icon('heroicon-m-check')
+                            ->color('success')
+                            ->action('saveDownloadLimits'),
+                    ])->alignRight(),
+
                     Forms\Components\Livewire::make(ManageSites::class)->key('manage-sites'),
                     Forms\Components\Placeholder::make('cookies_instructions')
                         ->label('How to export cookies')

@@ -2,6 +2,9 @@
 
 use App\Livewire\ManageSites;
 use App\Models\Site;
+use App\Services\Line\SiteLimits;
+use App\Settings\MaintenanceSettings;
+use Filament\Forms\Components\TextInput;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -265,5 +268,143 @@ describe('Settings → Sites', function () {
         expect(Site::pluck('name')->all())->toBe(['Reddit'])
             ->and(file_exists($shop->cookiesPath()))->toBeFalse()
             ->and($keep->fresh()->hasCookies())->toBeTrue();
+    });
+});
+
+describe('Settings → Sites: download limits', function () {
+    $site = ['name' => 'Reddit', 'domains' => ['reddit.com']];
+    $limits = fn (mixed $simultaneous, mixed $min, mixed $max): array => [
+        'simultaneous_downloads' => $simultaneous,
+        'wait_min' => $min,
+        'wait_max' => $max,
+    ];
+
+    it('saves a site\'s own limits', function () use ($site, $limits) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + $limits('3', '5', '30'))
+            ->assertHasNoTableActionErrors();
+
+        expect(SiteLimits::for(Site::sole()))->toEqual(new SiteLimits(3, 5, 30));
+    });
+
+    it('keeps a site on the defaults when they are empty', function () use ($site, $limits) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + $limits('', '', ''))
+            ->assertHasNoTableActionErrors();
+
+        expect(Site::sole()->only('simultaneous_downloads', 'wait_min', 'wait_max'))->toBe($limits(null, null, null));
+    });
+
+    it('takes the number of downloads and the wait each on its own', function (array $entered, array $saved) use ($site) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + $entered)
+            ->assertHasNoTableActionErrors();
+
+        expect(Site::sole()->only('simultaneous_downloads', 'wait_min', 'wait_max'))->toBe($saved);
+    })->with([
+        'only downloads at once' => [$limits('10', '', ''), $limits(10, null, null)],
+        'only a wait' => [$limits('', '3600', '3600'), $limits(null, 3600, 3600)],
+        'a typed 0 is no wait, not the default' => [$limits('', '0', '0'), $limits(null, 0, 0)],
+    ]);
+
+    it('refuses only one of a site\'s two wait times', function (string $min, string $max, string $empty) use ($site, $limits) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + $limits('', $min, $max))
+            ->assertHasTableActionErrors([$empty])
+            ->assertSee('Enter both wait times, or leave both empty.');
+
+        expect(Site::count())->toBe(0);
+    })->with([
+        'no longest' => ['5', '', 'wait_max'],
+        'no shortest' => ['', '5', 'wait_min'],
+        'a 0 is filled in' => ['0', '', 'wait_max'],
+    ]);
+
+    it('refuses a site\'s longest wait below its shortest', function () use ($site, $limits) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + $limits('', '30', '29'))
+            ->assertHasTableActionErrors(['wait_max'])
+            ->assertSee('The longest wait can\'t be shorter than the shortest.');
+
+        expect(Site::count())->toBe(0);
+    });
+
+    it('refuses limits outside their ranges', function (string $field, string $value) use ($site, $limits) {
+        Livewire::test(ManageSites::class)
+            ->callTableAction('create', data: $site + [$field => $value] + $limits('1', '0', '3600'))
+            ->assertHasTableActionErrors([$field]);
+
+        expect(Site::count())->toBe(0);
+    })->with([
+        ['simultaneous_downloads', '0'],
+        ['simultaneous_downloads', '11'],
+        ['simultaneous_downloads', '1.5'],
+        ['wait_min', '-1'],
+        ['wait_min', '1.5'],
+        ['wait_max', '3601'],
+    ]);
+
+    it('fills in a site\'s limits and returns it to the defaults when they are cleared', function () use ($limits) {
+        $reddit = makeSite('Reddit', ['reddit.com'], $limits(3, 0, 30));
+
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('edit', $reddit)
+            ->assertTableActionDataSet($limits(3, 0, 30))
+            ->setTableActionData($limits('', '', ''))
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors();
+
+        expect($reddit->fresh()->only('simultaneous_downloads', 'wait_min', 'wait_max'))->toBe($limits(null, null, null));
+    });
+
+    it('shows the current defaults as placeholders', function () {
+        $settings = app(MaintenanceSettings::class);
+        $settings->download_simultaneous = 4;
+        $settings->download_wait_min = 0;
+        $settings->download_wait_max = 45;
+        $settings->save();
+
+        $page = Livewire::test(ManageSites::class)->mountTableAction('create');
+
+        foreach (['simultaneous_downloads' => '4', 'wait_min' => '0', 'wait_max' => '45'] as $field => $default) {
+            $page->assertFormFieldExists($field, 'mountedTableActionForm',
+                fn (TextInput $input): bool => (string) $input->getPlaceholder() === $default);
+        }
+    });
+
+    it('shows a site\'s limits in the list', function (?int $simultaneous, ?int $min, ?int $max, string $shown) use ($limits) {
+        $reddit = makeSite('Reddit', ['reddit.com'], $limits($simultaneous, $min, $max));
+
+        Livewire::test(ManageSites::class)->assertTableColumnStateSet('limits', $shown, $reddit);
+    })->with([
+        'both' => [2, 5, 10, '2 at once, 5 to 10 s'],
+        'a fixed wait' => [2, 10, 10, '2 at once, 10 s'],
+        'no wait' => [2, 0, 0, '2 at once, no wait'],
+        'the default wait' => [2, null, null, '2 at once, 10 to 100 s'],
+        'the default number' => [null, 5, 10, '1 at once, 5 to 10 s'],
+        'neither' => [null, null, null, 'Default'],
+        'a shortest wait past the default longest' => [null, 200, null, '1 at once, 200 s'],
+        'a longest wait below the default shortest' => [null, null, 0, '1 at once, 10 s'],
+    ]);
+
+    it('shows the new defaults as soon as they are saved', function () {
+        $reddit = makeSite('Reddit', ['reddit.com'], ['simultaneous_downloads' => 2]);
+        $page = Livewire::test(ManageSites::class)->assertTableColumnStateSet('limits', '2 at once, 10 to 100 s', $reddit);
+
+        $settings = app(MaintenanceSettings::class);
+        $settings->download_wait_min = 20;
+        $settings->download_wait_max = 30;
+        $settings->save();
+
+        $page->dispatch('download-limits-saved')->assertTableColumnStateSet('limits', '2 at once, 20 to 30 s', $reddit);
+    });
+
+    it('groups the two wait fields under their label, each with its own name', function () {
+        Livewire::test(ManageSites::class)
+            ->mountTableAction('create')
+            ->assertSeeHtml('role="group"')
+            ->assertSeeHtml('aria-label="Shortest wait"')
+            ->assertSeeHtml('aria-label="Longest wait"')
+            ->assertSeeInOrder(['Wait time', 'to', 'seconds', 'Leave empty to use the default.']);
     });
 });

@@ -2,6 +2,7 @@
 
 use App\Jobs\ProcessDownloadJob;
 use App\Jobs\ProcessRestoreDownloadJob;
+use App\Services\Line\DownloadLine;
 use Illuminate\Contracts\Queue\ShouldQueue;
 
 // Three time limits act on a running job, and they only work in this order:
@@ -89,6 +90,14 @@ it('keeps a running job reserved until every timeout has passed', function (stri
         $longestWait,
         "The {$connection} queue would hand a running job to a second worker"
     );
+})->with(['redis', 'database']);
+
+// The line gives up on a download whose job never began after this long. By
+// then the queue has handed that job out again, should its worker have died.
+it('waits for the queue before it takes back a download that never began', function (string $connection) {
+    $hours = (new ReflectionClassConstant(DownloadLine::class, 'STALE_STARTING_HOURS'))->getValue();
+
+    expect($hours * 3600)->toBeGreaterThan(config("queue.connections.{$connection}.retry_after"));
 })->with(['redis', 'database']);
 
 // The yt-dlp runs inside a job have their own (process) timeouts. Those have

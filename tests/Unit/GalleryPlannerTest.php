@@ -124,6 +124,94 @@ describe('GalleryPlanner', function () {
             ->toThrow(GalleryDlException::class, 'Linked post https://imgur.com/a/AbC1234 could not be read: ');
     });
 
+    it('lists no further linked posts once one is throttled, and names that one first', function () {
+        $links = array_map(fn (int $n) => [6, "https://imgur.com/link{$n}", ['category' => 'reddit']], range(1, 3));
+        $commands = fakeGalleryDlProcesses([
+            ['stdout' => json_encode([
+                [2, ['category' => 'reddit', 'subcategory' => 'submission', 'id' => 'thr0001', 'title' => 'Throttled links']],
+                [3, 'https://i.redd.it/own0001.jpg', ['category' => 'reddit', 'extension' => 'jpg']],
+                [3, 'https://i.redd.it/own0002.jpg', ['category' => 'reddit', 'extension' => 'jpg']],
+                ...$links,
+            ])],
+            ['stdout' => galleryDlFixture('aborted')],
+            ['stdout' => json_encode([[-1, ['error' => 'HttpError', 'message' => "'429 Too Many Requests' for 'https://imgur.com/link2'"]]])],
+            ['stdout' => galleryDlFixture('imgur-single-image')],
+        ]);
+
+        $plan = planFor('https://www.reddit.com/r/x/comments/thr0001/y/', $this->workDir);
+
+        expect($commands)->toHaveCount(3)
+            ->and($plan->post->items)->toHaveCount(2)
+            ->and($plan->post->failedLinks)->toHaveCount(2)
+            ->and($plan->post->failedLinks[0])->toStartWith('Linked post https://imgur.com/link2 could not be read: ')->toContain('429 Too Many Requests')
+            ->and($plan->post->failedLinks[1])->toStartWith('Linked post https://imgur.com/link1 could not be read: ');
+    });
+
+    it('keeps the linked posts read before a throttled one', function () {
+        $commands = fakeGalleryDlProcesses([
+            ['stdout' => galleryDlFixture('reddit-with-links')],
+            ['stdout' => galleryDlFixture('imgur-single-image')],
+            ['stdout' => json_encode([[-1, ['error' => 'HttpError', 'message' => "'429 Too Many Requests'"]]])],
+        ]);
+
+        $plan = planFor('https://www.reddit.com/r/x/comments/lnk0002/y/', $this->workDir);
+
+        expect($commands)->toHaveCount(3)
+            ->and($plan->post->items)->toHaveCount(2)
+            ->and($plan->post->failedLinks)->toHaveCount(1);
+    });
+
+    it('fails with the throttled link\'s reason when the post has nothing of its own', function () {
+        $commands = fakeGalleryDlProcesses([
+            ['stdout' => json_encode([
+                [2, ['category' => 'reddit', 'subcategory' => 'submission', 'id' => 'thr0002', 'title' => 'Only links']],
+                ...array_map(fn (int $n) => [6, "https://imgur.com/link{$n}", ['category' => 'reddit']], range(1, 3)),
+            ])],
+            ['stdout' => galleryDlFixture('aborted')],
+            ['stdout' => json_encode([[-1, ['error' => 'HttpError', 'message' => "'429 Too Many Requests'"]]])],
+            ['stdout' => galleryDlFixture('imgur-single-image')],
+        ]);
+
+        expect(fn () => planFor('https://www.reddit.com/r/x/comments/thr0002/y/', $this->workDir))
+            ->toThrow(GalleryDlException::class, 'Linked post https://imgur.com/link2 could not be read: ')
+            ->and($commands)->toHaveCount(3);
+    });
+
+    it('fails with the throttled link\'s reason rather than save a single item', function (bool $ownImage) {
+        $link = fn (int $n) => [6, "https://imgur.com/link{$n}", ['category' => 'reddit']];
+        $commands = fakeGalleryDlProcesses([
+            ['stdout' => json_encode([
+                [2, ['category' => 'reddit', 'subcategory' => 'submission', 'id' => 'thr0003', 'title' => 'One item so far']],
+                ...($ownImage
+                    ? [[3, 'https://i.redd.it/own0001.jpg', ['category' => 'reddit', 'extension' => 'jpg']], $link(2), $link(3)]
+                    : [$link(1), $link(2)]),
+            ])],
+            ...($ownImage ? [] : [['stdout' => galleryDlFixture('imgur-single-image')]]),
+            ['stdout' => json_encode([[-1, ['error' => 'HttpError', 'message' => "'429 Too Many Requests'"]]])],
+            ['stdout' => galleryDlFixture('imgur-single-image')],
+        ]);
+
+        expect(fn () => planFor('https://www.reddit.com/r/x/comments/thr0003/y/', $this->workDir))
+            ->toThrow(GalleryDlException::class, 'Linked post https://imgur.com/link2 could not be read: ')
+            ->and($commands)->toHaveCount($ownImage ? 2 : 3);
+    })->with(['one image of its own' => true, 'one image from a link' => false]);
+
+    it('downloads a single item when a linked post could not be read for another reason', function () {
+        fakeGalleryDlProcesses([
+            ['stdout' => json_encode([
+                [2, ['category' => 'reddit', 'subcategory' => 'submission', 'id' => 'one0001', 'title' => 'One image']],
+                [3, 'https://i.redd.it/own0001.jpg', ['category' => 'reddit', 'extension' => 'jpg']],
+                [6, 'https://imgur.com/a/AbC1234', ['category' => 'reddit']],
+            ])],
+            ['stdout' => galleryDlFixture('aborted')],
+        ]);
+
+        $plan = planFor('https://www.reddit.com/r/x/comments/one0001/y/', $this->workDir);
+
+        expect($plan->kind)->toBe(GalleryPlanKind::SingleImage)
+            ->and($plan->post->failedLinks)->toHaveCount(1);
+    });
+
     it('leaves out a link to a collection page', function () {
         fakeGalleryDlProcesses([
             ['stdout' => galleryDlFixture('reddit-with-links')],

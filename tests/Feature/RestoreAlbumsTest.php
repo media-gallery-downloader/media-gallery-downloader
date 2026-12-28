@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
 use App\Models\Caption;
 use App\Models\Media;
@@ -114,7 +113,7 @@ it('restores albums and their item links from a SQLite backup', function () {
         ->and($album->items->pluck('position')->all())->toBe([1, 2])
         ->and($album->tags->pluck('name')->all())->toBe(['travel'])
         ->and(Media::where('name', 'A video')->sole()->album_id)->toBeNull();
-    Queue::assertPushed(ProcessRestoreDownloadJob::class, 3);
+    expect(restoresInLine())->toBe(3);
 });
 
 it('adds restored items to an album that is already there', function () {
@@ -268,5 +267,5 @@ it('leaves the captions of a video it fetches again to that download', function 
     app(BackupService::class)->restoreFromBackup($content);
 
     expect(Caption::count())->toBe(0);
-    Queue::assertPushed(ProcessRestoreDownloadJob::class, 1);
+    expect(restoresInLine())->toBe(1);
 });

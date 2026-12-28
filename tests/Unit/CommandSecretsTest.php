@@ -1,6 +1,9 @@
 <?php
 
+use App\Support\Cancellation;
 use App\Support\CommandSecrets;
+use App\Support\DownloadCancelledException;
+use Symfony\Component\Process\Process;
 
 describe('CommandSecrets', function () {
     it('hides the password in a proxy address', function () {
@@ -41,5 +44,12 @@ describe('CommandSecrets', function () {
         $text = 'ERROR: [generic] Unable to download https://example.com/watch?v=abc&t=1 to /tmp/x/%(title)s.%(ext)s (Referer: https://example.com)';
 
         expect(CommandSecrets::redact($text, $command))->toBe($text);
+    });
+
+    it('reports a cancel as one, not as a program that could not run', function () {
+        // No run token, so not (or no longer) a running download.
+        app()->instance(Cancellation::class, Cancellation::for('dl-1', ''));
+
+        expect(fn () => CommandSecrets::run(new Process(['true']), ['true']))->toThrow(DownloadCancelledException::class);
     });
 });

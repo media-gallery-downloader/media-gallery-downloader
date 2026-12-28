@@ -46,11 +46,15 @@ final class CommandSecrets
      * line) comes back with $command's secrets hidden.
      *
      * @param  list<string>  $command
+     *
+     * @throws DownloadCancelledException when the download was cancelled
      */
     public static function run(Process $process, array $command, ?callable $callback = null): void
     {
         try {
-            $process->run($callback);
+            StoppableProcess::run($process, $callback);
+        } catch (DownloadCancelledException $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw new RuntimeException(self::redact($e->getMessage(), $command));
         }

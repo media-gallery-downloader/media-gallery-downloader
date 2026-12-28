@@ -41,7 +41,8 @@ To restore your media database from a backup:
 - **Records whose files are here** are restored, and their thumbnails
   regenerated
 - **Records whose files are missing** are queued to download again from their
-  source URL
+  source URL, which can take hours or days (see
+  [below](#how-long-downloading-again-takes))
 - **Records with neither**, such as an upload or a bulk import whose file is
   gone, are skipped and listed after the restore: there is nothing to download
   them from
@@ -49,6 +50,8 @@ To restore your media database from a backup:
   here (the same post), the restored items join it
 - **Tags** come back on the albums and media the restore adds; albums and media
   already here keep the tags they have
+- **Favorite tags** in the backup become favorites here, and no tag stops
+  being one. The tags a backup from before favorites adds become favorites
 - **Captions** come back with their video: a video whose file is here gets
   back the caption files that are here too, and a video downloaded again
   brings its captions with it
@@ -64,6 +67,20 @@ To restore your media database from a backup:
   A dump the restore can't read fails with a message saying why, before
   anything is added.
 
+### How Long Downloading Again Takes
+
+Files that are downloaded again follow the [download limits](CONFIGURATION.md#download-limits): by default one at a time from each site, with a random wait of 10 to 100 seconds after each, 55 on average. For 1,000 links from one site, the waits alone take 1,000 × 55 = 55,000 seconds, a little over 15 hours. The downloads themselves come on top of that.
+
+- Each site has its own waits, so links from several sites download alongside each other.
+- Every item of an album is a download of its own here, also when the album was one download at first.
+- Links you start in the meantime go first.
+- To make it faster, allow the site more simultaneous downloads or a shorter wait in **Settings → Sites**. A site that is asked too often may refuse downloads, though.
+
+A file that can't be downloaded again is only reported in the application's log, and isn't retried. Nor is one whose download you cancel on the **Queue** page. The item stays in the library without its file, and restoring the backup again skips it because it is there. To try again:
+
+- **An item that isn't in an album**: delete it, and restore the backup once more.
+- **An item in an album** can't be deleted by itself, only the whole album with all its files. So first check that each of the album's other files is in your own copy of `storage/app/data/media/`, or can still be downloaded from its source. Also create a new backup: it lists every item the album has now, but holds no files. Then delete the album, put the copied files back, and restore the new backup. The files that are missing are downloaded again.
+
 ## Migration to a New Server
 
 To migrate your media library to a new server (e.g., Synology NAS):
@@ -77,14 +94,15 @@ To migrate your media library to a new server (e.g., Synology NAS):
 2. **On the new server:**
    - Set up the application following the Quick Start guide
    - Copy the media files to `./data/media/` (or `./storage/app/data/media/` for development)
+   - Set up **Settings → Sites** again: paste each site's cookies and enter its
+     download limits. A restore only imports media, and cookies are never part
+     of a backup (they live in `storage/app/cookies/`, outside the database).
+     Do this first, because downloading missing files again starts right after
+     the restore, and one that fails for want of a login isn't retried
    - Go to Settings → Maintenance → Restore
    - Upload your backup file
 
 3. **After restore:**
    - Videos with local files will be immediately available
    - Videos without local files (but with source URLs) will be queued for download
-   - Check the queue status in the application to monitor re-downloads
-   - Set up **Settings → Sites** again and paste each site's cookies: a restore
-     only imports media, and cookies are never part of a backup (they live in
-     `storage/app/cookies/`, outside the database). Do this before the queued
-     re-downloads run if any of them need a login.
+   - Check the **Queue** page to follow those downloads

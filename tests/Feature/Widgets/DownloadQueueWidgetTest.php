@@ -1,7 +1,7 @@
 <?php
 
 use App\Filament\Widgets\DownloadQueueWidget;
-use App\Services\DownloadService;
+use App\Models\QueueItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -42,9 +42,8 @@ describe('DownloadQueueWidget', function () {
     });
 
     it('shows queue items when downloads exist', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
+        queueRow('queued', 'https://example.com/video1.mp4', 'test-id-1');
+        queueRow('queued', 'https://example.com/video2.mp4', 'test-id-2');
 
         $widget = new DownloadQueueWidget;
         $data = $widget->getQueueData();
@@ -54,11 +53,8 @@ describe('DownloadQueueWidget', function () {
     });
 
     it('counts different statuses correctly', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
-        $downloadService->updateStatus('test-id-1', 'downloading');
-        $downloadService->updateStatus('test-id-2', 'completed');
+        queueRow('downloading', 'https://example.com/video1.mp4', 'test-id-1');
+        queueRow('completed', 'https://example.com/video2.mp4', 'test-id-2');
 
         $widget = new DownloadQueueWidget;
         $data = $widget->getQueueData();
@@ -67,12 +63,53 @@ describe('DownloadQueueWidget', function () {
         expect($data['stats']['completed'])->toBe(1);
     });
 
-    it('limits displayed items to 10', function () {
-        $downloadService = app(DownloadService::class);
+    it('counts a download that starts as downloading, but not one being cancelled', function () {
+        queueRow('starting');
+        queueRow('downloading');
+        queueRow('cancelling');
+        queueRow('queued');
 
+        expect((new DownloadQueueWidget)->getQueueData()['stats'])
+            ->toBe(['pending' => 1, 'downloading' => 2, 'completed' => 0, 'failed' => 0, 'total' => 4]);
+    });
+
+    it('labels a download that starts or is being cancelled', function (string $status, string $label) {
+        queueRow($status);
+
+        Livewire::test(DownloadQueueWidget::class)->assertSee($label);
+    })->with([
+        ['starting', 'Starting'],
+        ['cancelling', 'Cancelling'],
+    ]);
+
+    it('shows the running downloads first, then those that ended, then the next ones in line', function () {
+        foreach (range(1, 60) as $i) {
+            queueRow('queued', id: "waiting-{$i}");
+        }
+        queueRow('failed', id: 'failed');
+        queueRow('downloading', id: 'running');
+
+        $loaded = 0;
+        QueueItem::retrieved(function () use (&$loaded) {
+            $loaded++;
+        });
+
+        expect(array_column((new DownloadQueueWidget)->getQueueData()['items'], 'id'))
+            ->toBe(['running', 'failed', ...array_map(fn (int $i): string => "waiting-{$i}", range(1, 8))])
+            ->and($loaded)->toBeLessThan(60);
+    });
+
+    it('shows an address without its scheme and www., and the whole of it as a title', function () {
+        queueRow('queued', 'https://www.clips.example/1');
+
+        Livewire::test(DownloadQueueWidget::class)
+            ->assertSeeHtmlInOrder(['title="https://www.clips.example/1"', '>clips.example/1<']);
+    });
+
+    it('limits displayed items to 10', function () {
         // Add 15 items to queue
         for ($i = 1; $i <= 15; $i++) {
-            $downloadService->addToQueue("test-id-{$i}", "https://example.com/video{$i}.mp4", 'direct');
+            queueRow('queued', "https://example.com/video{$i}.mp4", "test-id-{$i}");
         }
 
         $widget = new DownloadQueueWidget;
@@ -83,23 +120,17 @@ describe('DownloadQueueWidget', function () {
     });
 
     it('can clear completed downloads', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
-        $downloadService->updateStatus('test-id-1', 'completed');
+        queueRow('completed', 'https://example.com/video1.mp4', 'test-id-1');
+        queueRow('queued', 'https://example.com/video2.mp4', 'test-id-2');
 
         Livewire::test(DownloadQueueWidget::class)
             ->call('clearCompleted');
 
-        $queue = $downloadService->getQueue();
-        $completedItems = collect($queue)->where('status', 'completed');
-        expect($completedItems)->toHaveCount(0);
+        expect(QueueItem::where('status', 'completed')->count())->toBe(0);
     });
 
     it('shows album progress in the queue', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('album-1', 'https://imgur.com/a/abc123', 'auto');
-        $downloadService->updateStatus('album-1', 'downloading', ['method' => 'gallery-dl', 'album_progress' => '3 of 12']);
+        queueRow('downloading', 'https://imgur.com/a/abc123', 'album-1', ['meta' => ['method' => 'gallery-dl', 'album_progress' => '3 of 12']]);
 
         Livewire::test(DownloadQueueWidget::class)
             ->assertSee('gallery-dl')
@@ -107,9 +138,7 @@ describe('DownloadQueueWidget', function () {
     });
 
     it('shows an already downloaded album as skipped without a retry button', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('album-2', 'https://imgur.com/a/abc123', 'auto');
-        $downloadService->updateStatus('album-2', 'skipped', ['error' => 'Already downloaded as album "Trip"']);
+        queueRow('skipped', 'https://imgur.com/a/abc123', 'album-2', ['meta' => ['error' => 'Already downloaded as album "Trip"']]);
 
         Livewire::test(DownloadQueueWidget::class)
             ->assertSee('Skipped')
@@ -120,32 +149,36 @@ describe('DownloadQueueWidget', function () {
     it('can retry failed downloads', function () {
         Queue::fake();
 
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->updateStatus('test-id-1', 'failed', ['error' => 'Connection timeout']);
+        queueRow('failed', 'https://example.com/video1.mp4', 'test-id-1', ['meta' => ['error' => 'Connection timeout']]);
 
         // Retry will create a new download job
         Livewire::test(DownloadQueueWidget::class)
             ->call('retryFailed', 'test-id-1');
 
         // The original failed item should be removed from queue
-        $queue = $downloadService->getQueue();
-        $originalItem = collect($queue)->firstWhere('id', 'test-id-1');
-        expect($originalItem)->toBeNull();
+        expect(QueueItem::firstWhere('queue_id', 'test-id-1'))->toBeNull();
+    });
+
+    it('does not put a link in line that already is, by its automatic retry', function () {
+        Queue::fake();
+        queueRow('failed', 'https://example.com/video1.mp4', 'test-id-1');
+        queueRow('queued', 'https://example.com/video1.mp4', 'retry');
+
+        Livewire::test(DownloadQueueWidget::class)
+            ->call('retryFailed', 'test-id-1')
+            ->assertNotified('Already in the queue');
+
+        expect(QueueItem::orderBy('id')->pluck('queue_id')->all())->toBe(['test-id-1', 'retry']);
     });
 
     it('does not retry non-failed downloads', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->updateStatus('test-id-1', 'downloading');
+        queueRow('downloading', 'https://example.com/video1.mp4', 'test-id-1');
 
         $widget = new DownloadQueueWidget;
         $widget->retryFailed('test-id-1');
 
         // Item should still exist as downloading
-        $queue = $downloadService->getQueue();
-        $item = collect($queue)->firstWhere('id', 'test-id-1');
-        expect($item['status'])->toBe('downloading');
+        expect(QueueItem::firstWhere('queue_id', 'test-id-1')->status)->toBe('downloading');
     });
 
     it('handles retry for non-existent downloads', function () {
@@ -158,17 +191,14 @@ describe('DownloadQueueWidget', function () {
     });
 
     it('preserves queued items when clearing completed', function () {
-        $downloadService = app(DownloadService::class);
-        $downloadService->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $downloadService->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
-        $downloadService->updateStatus('test-id-1', 'completed');
+        queueRow('completed', 'https://example.com/video1.mp4', 'test-id-1');
+        queueRow('queued', 'https://example.com/video2.mp4', 'test-id-2');
 
         Livewire::test(DownloadQueueWidget::class)
             ->call('clearCompleted');
 
-        $queue = $downloadService->getQueue();
-        expect(count($queue))->toBe(1);
-        expect($queue[0]['id'])->toBe('test-id-2');
-        expect($queue[0]['status'])->toBe('queued');
+        $item = QueueItem::sole();
+        expect($item->queue_id)->toBe('test-id-2');
+        expect($item->status)->toBe('queued');
     });
 });

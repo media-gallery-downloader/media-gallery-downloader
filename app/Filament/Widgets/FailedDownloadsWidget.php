@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Models\FailedDownload;
 use App\Services\DownloadService;
+use App\Services\Line\DownloadLine;
 use App\Services\MaintenanceService;
 use Filament\Notifications\Notification;
 use Filament\Widgets\Widget;
@@ -28,6 +29,15 @@ class FailedDownloadsWidget extends Widget
     {
         $failed = FailedDownload::find($id);
         if (! $failed) {
+            return;
+        }
+
+        if (app(DownloadLine::class)->has($failed->url)) {
+            Notification::make()
+                ->title('Already in the queue')
+                ->info()
+                ->send();
+
             return;
         }
 

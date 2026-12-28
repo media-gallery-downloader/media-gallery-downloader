@@ -2,10 +2,11 @@
 
 namespace App\Services\Maintenance;
 
-use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
 use App\Models\CaptionSource;
 use App\Models\Media;
+use App\Services\Download\DownloadOptions;
+use App\Services\Line\DownloadLine;
 use App\Services\ThumbnailService;
 use App\Settings\MaintenanceSettings;
 use Carbon\Carbon;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Spatie\Tags\Tag;
 
 /**
  * Handles database backup and restore operations
@@ -294,6 +296,7 @@ class BackupService extends BaseMaintenanceService
         // Albums first, so their items can be linked as they come in.
         // A backup from before albums has no albums table and no
         // album_id column, and restores as it always did.
+        $newestTagId = (int) Tag::query()->max('id');
         $albumIds = $this->restoreAlbums($backupDb);
 
         foreach ($backupDb->query('SELECT * FROM media')->fetchAll(\PDO::FETCH_ASSOC) as $record) {
@@ -311,6 +314,10 @@ class BackupService extends BaseMaintenanceService
                 $duplicateRecords[] = $result['duplicate'];
             }
         }
+
+        $this->restoreFavoriteTags($backupDb, $newestTagId);
+
+        app(DownloadLine::class)->start();
 
         Log::info($logMessage, [
             'imported' => $imported,
@@ -389,14 +396,48 @@ class BackupService extends BaseMaintenanceService
 
         $names = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $name) {
-            $decoded = json_decode((string) $name, true);
-            $name = is_array($decoded) ? ($decoded[app()->getLocale()] ?? reset($decoded)) : $name;
-            if (is_string($name) && $name !== '') {
+            $name = $this->backupTagName($name);
+            if ($name !== '') {
                 $names[] = $name;
             }
         }
 
         return $names;
+    }
+
+    private function backupTagName(mixed $name): string
+    {
+        $decoded = json_decode((string) $name, true);
+        $name = is_array($decoded) ? ($decoded[app()->getLocale()] ?? reset($decoded)) : $name;
+
+        return is_string($name) ? $name : '';
+    }
+
+    /**
+     * Make the backup's favorite tags favorites here. Nothing loses its
+     * mark: a restore only adds. In a backup from before favorites every tag
+     * showed above the gallery, so the tags this restore created from it (IDs
+     * above $newestTagId) become favorites, and those already here keep what
+     * they have.
+     */
+    private function restoreFavoriteTags(\PDO $backupDb, int $newestTagId): void
+    {
+        if (! $this->backupHasTable($backupDb, 'tags')) {
+            return;
+        }
+
+        foreach ($backupDb->query('SELECT * FROM tags')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $marked = array_key_exists('is_favorite', $row);
+            $name = $this->backupTagName($row['name'] ?? '');
+            if ($name === '' || ($marked && ! $row['is_favorite'])) {
+                continue;
+            }
+
+            $tag = Tag::findFromString($name);
+            if ($tag !== null && ($marked || $tag->id > $newestTagId)) {
+                $tag->update(['is_favorite' => true]);
+            }
+        }
     }
 
     /**
@@ -512,7 +553,14 @@ class BackupService extends BaseMaintenanceService
             }
         } else {
             // No local file, but a web address to fetch it from (checked above).
-            ProcessRestoreDownloadJob::dispatch($media->id)->onQueue('imports');
+            // The caller starts the line, once for the whole restore.
+            app(DownloadLine::class)->add(
+                uniqid('restore_', true),
+                $source,
+                DownloadOptions::none(),
+                DownloadLine::PRIORITY_BACKGROUND,
+                $media->id,
+            );
             $result['queued'] = 1;
         }
 

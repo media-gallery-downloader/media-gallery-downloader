@@ -1,14 +1,32 @@
 <?php
 
+use App\Services\Line\DownloadLine;
 use App\Services\MaintenanceService;
 use App\Settings\MaintenanceSettings;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// Start the downloads that are due, whatever kept them waiting. First, and
+// outside the try below: the tasks run one after another, and the settings
+// can fail to load.
+Schedule::call(function (DownloadLine $line) {
+    try {
+        $line->recoverStale();
+    } catch (LockTimeoutException|PDOException $e) {
+        Log::warning('Could not look for interrupted downloads', ['error' => $e->getMessage() ?: $e::class]);
+    }
+
+    $line->start();
+})
+    ->everyMinute()
+    ->name('start-downloads');
 
 try {
     $settings = app(MaintenanceSettings::class);

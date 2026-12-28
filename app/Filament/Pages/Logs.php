@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\FailedDownload;
 use App\Models\FailedUpload;
 use App\Services\DownloadService;
+use App\Services\Line\DownloadLine;
 use App\Services\MaintenanceService;
 use Filament\Forms;
 use Filament\Forms\Components\Section;
@@ -67,6 +68,15 @@ class Logs extends Page implements HasForms
     {
         $failed = FailedDownload::find($id);
         if (! $failed) {
+            return;
+        }
+
+        if (app(DownloadLine::class)->has($failed->url)) {
+            Notification::make()
+                ->title('Already in the queue')
+                ->info()
+                ->send();
+
             return;
         }
 

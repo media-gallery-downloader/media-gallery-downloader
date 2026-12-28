@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\Album;
 use App\Models\Media;
 use App\Services\Maintenance\BackupService;
@@ -43,7 +42,7 @@ it('restores media and albums from a SQL dump by column name', function (string 
         ->and($album->tags->pluck('name')->all())->toBe(['travel'])
         ->and(Media::where('name', 'Café ✨ (lights)')->sole()->tags->pluck('name')->all())->toBe(['night "lights"']);
     // No files came with the dump, so each restored item is fetched again.
-    Queue::assertPushed(ProcessRestoreDownloadJob::class, 4);
+    expect(restoresInLine())->toBe(4);
 })->with('dumps');
 
 it('adds nothing when the same dump is restored again', function (string $fixture) {

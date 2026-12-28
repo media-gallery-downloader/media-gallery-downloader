@@ -108,10 +108,27 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
      * Fetch video metadata from yt-dlp. Runs in $workingDirectory (the
      * download's temp directory) so anything yt-dlp writes relative to its
      * working directory stays in there.
+     *
+     * @throws PlaylistFoundException when the URL is a playlist
      */
     protected function fetchMetadata(string $url, ?string $workingDirectory = null, ?SiteCookieCopy $cookies = null): array
     {
-        $command = $this->buildMetadataCommand($url, $cookies);
+        return $this->runMetadata($url, $workingDirectory, $cookies, flat: true)
+            // A page with one video, which some sites give as a playlist of
+            // one: ask for the video itself.
+            ?? $this->runMetadata($url, $workingDirectory, $cookies, flat: false)
+            ?? throw new \Exception('Error parsing video metadata');
+    }
+
+    /**
+     * With $flat, a playlist is only listed. Null when that gave no more than
+     * the address of a video.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function runMetadata(string $url, ?string $workingDirectory, ?SiteCookieCopy $cookies, bool $flat): ?array
+    {
+        $command = $this->buildMetadataCommand($url, $cookies, $flat);
         $metadataProcess = $this->process($command, $workingDirectory);
         $metadataProcess->setTimeout(app(Deadline::class)->cap((float) config('mgd.timeouts.metadata', 120)));
         CommandSecrets::run($metadataProcess, $command);
@@ -120,7 +137,16 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             throw new \Exception(CommandSecrets::redact($this->parseError($metadataProcess->getErrorOutput(), self::noCookiesHint($this->settingsUrl($url), $cookies), $this->settingsUrl($url)), $command));
         }
 
+        $playlist = YtDlpPlaylist::from($metadataProcess->getOutput(), $url);
+        if ($playlist !== null) {
+            throw $playlist;
+        }
+
         $metadata = json_decode($metadataProcess->getOutput(), true);
+        if (YtDlpPlaylist::isEntry($metadata)) {
+            return null;
+        }
+
         if (json_last_error() !== JSON_ERROR_NONE || ! isset($metadata['title'])) {
             throw new \Exception('Error parsing video metadata');
         }
@@ -146,7 +172,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
      *
      * @return list<string>
      */
-    protected function buildMetadataCommand(string $url, ?SiteCookieCopy $cookies = null): array
+    protected function buildMetadataCommand(string $url, ?SiteCookieCopy $cookies = null, bool $flat = true): array
     {
         return [
             'yt-dlp',
@@ -154,6 +180,7 @@ class YtDlpDownloadHandler extends BaseDownloadHandler
             // No --no-warnings: yt-dlp only warns when the site's cookies have
             // expired (see YtDlpOutput::expiredCookiesHint).
             '--dump-json',
+            ...($flat ? ['--flat-playlist'] : []),
             ...self::cookieArguments($cookies),
             // Extra arguments go last, right before "--" (which stops the
             // URL from ever being read as an option) and the URL.

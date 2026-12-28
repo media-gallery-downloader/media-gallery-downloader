@@ -27,6 +27,25 @@
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         color: #fff; font-size: 0.75rem; background: rgba(0, 0, 0, 0.3);
     }
+    /* The edit dialog opens on top of the viewer, not behind it. */
+    .fi-modal .fixed.inset-0.z-40 { z-index: 60; }
+    /* Info and menu in the player's control bar, left of the gear. */
+    .mgd-player-actions { position: relative; display: flex; align-items: center; }
+    .mgd-player-menu {
+        position: absolute; right: 0; bottom: calc(100% + 1.25rem); z-index: 30; min-width: 9rem;
+        padding: 0.25rem 0; border-radius: 0.375rem; border: 1px solid #000; background: #2d2d2d;
+    }
+    /* Above the seek bar, whose touch area reaches over the menu. */
+    .vds-controls-group:has(.mgd-player-menu:not([hidden])) { z-index: 20; }
+    .mgd-player-menu.below { bottom: auto; top: calc(100% + 0.5rem); }
+    .mgd-player-menu[hidden] { display: none; }
+    .mgd-player-menu button {
+        display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.5rem 0.75rem;
+        font-size: 0.875rem; line-height: 1.25rem; white-space: nowrap; color: #e5e7eb; pointer-events: auto;
+    }
+    .mgd-player-menu button:hover, .mgd-player-menu button:focus-visible { background: #404040; color: #fff; }
+    .mgd-player-menu button.danger { color: #f87171; }
+    .mgd-player-menu svg { width: 1rem; height: 1rem; flex: none; }
     .mgd-viewer-info {
         position: absolute; top: 0.5rem; right: 0.5rem; z-index: 25; max-width: 18rem;
         padding: 0.5rem 0.75rem; border-radius: 0.375rem; font-size: 0.75rem; line-height: 1.25rem;
@@ -58,7 +77,14 @@
         infoOpen: false,
         touchX: null,
         touchY: null,
+        // What the player's info and menu buttons act on, as on the tile: the
+        // item, or the album it was opened from.
+        target: null,
+        fileName: '',
         openPreview(detail) {
+            this.target = detail.album
+                ? { kind: 'album', id: detail.album, name: detail.title ?? '' }
+                : (detail.id ? { kind: 'media', id: detail.id, name: detail.name ?? '' } : null);
             this.open = true;
             this.infoOpen = false;
             this.items = Array.isArray(detail.items) ? detail.items : [];
@@ -105,6 +131,7 @@
         load(entry) {
             this.mediaUrl = entry.url;
             this.mediaName = entry.name;
+            this.fileName = entry.file ?? '';
             this.mediaType = entry.type ?? '';
             this.isVideo = this.mediaType.includes('video');
             this.isAudio = this.mediaType.includes('audio');
@@ -114,7 +141,94 @@
             if (this.isVideo) {
                 this.loadAndPlayVideo();
                 this.setupFullscreenListeners();
+                this.$nextTick(() => this.addPlayerActions());
             }
+        },
+        addPlayerActions() {
+            // The layout has no slot for more buttons, and draws itself anew
+            // when its size class changes: put them back whenever that happens.
+            const player = this.$refs.videoPlayer;
+            if (!player) return;
+            if (player.mgdActions) return player.mgdActions.update();
+            const actions = player.mgdActions = this.$refs.playerActions.content.firstElementChild.cloneNode(true);
+            const menu = actions.querySelector('.mgd-player-menu');
+            const toggle = actions.querySelector('[data-action=menu]');
+            const showMenu = (shown) => {
+                const button = toggle.getBoundingClientRect();
+                const box = player.getBoundingClientRect();
+                menu.classList.toggle('below', button.top - box.top < box.height / 2);
+                menu.hidden = !shown;
+                toggle.setAttribute('aria-expanded', shown);
+            };
+            const run = {
+                menu: () => showMenu(menu.hidden),
+                edit: () => this.editTarget(),
+                download: () => this.downloadCurrent(),
+                delete: () => this.deleteTarget(),
+            };
+            actions.addEventListener('click', (event) => {
+                const action = event.target.closest('[data-action]')?.dataset.action;
+                event.stopPropagation();
+                if (!action) return;
+                if (action !== 'menu') showMenu(false);
+                run[action]();
+            });
+            // Keys on these buttons press them, and don't also play or pause.
+            actions.addEventListener('keydown', (event) => {
+                if ([' ', 'Enter'].includes(event.key)) event.stopPropagation();
+                if (event.key === 'Escape' && !menu.hidden) {
+                    event.stopPropagation();
+                    showMenu(false);
+                    toggle.focus();
+                }
+            });
+            player.addEventListener('pointerdown', (event) => {
+                if (!actions.contains(event.target)) showMenu(false);
+            });
+            const place = () => {
+                const gear = player.querySelector('.vds-settings-menu');
+                if (gear && gear.previousElementSibling !== actions) gear.before(actions);
+            };
+            // The same player shows the next thing that is opened.
+            actions.update = () => {
+                showMenu(false);
+                actions.style.display = this.target ? '' : 'none';
+                actions.querySelector('[data-action=delete] span').textContent = this.target?.kind === 'album' ? 'Delete album' : 'Delete';
+            };
+            new MutationObserver(place).observe(player, { childList: true, subtree: true });
+            place();
+            actions.update();
+        },
+        async leaveFullscreen() {
+            // The dialogs are on the page, which a fullscreen player covers.
+            if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+        },
+        async editTarget() {
+            const { kind, id } = this.target;
+            this.$refs.videoPlayer?.pause?.();
+            await this.leaveFullscreen();
+            this.$wire.mountAction(kind === 'album' ? 'editAlbumInfo' : 'editMediaInfo', { id });
+        },
+        async deleteTarget() {
+            const { kind, id, name } = this.target;
+            this.$refs.videoPlayer?.pause?.();
+            await this.leaveFullscreen();
+            this.$dispatch('open-delete-modal', { id, name, kind });
+        },
+        downloadCurrent() {
+            const link = document.createElement('a');
+            link.href = this.mediaUrl;
+            link.download = this.fileName;
+            link.click();
+        },
+        renamed({ kind, id, name }) {
+            if (this.target?.kind !== kind || this.target.id !== id) return;
+            this.target.name = name;
+            kind === 'album' ? this.albumTitle = name : this.mediaName = name;
+        },
+        dialogOpen() {
+            return !!document.querySelector('.fi-modal-open')
+                || (document.querySelector('.mgd-delete-modal')?.getClientRects().length ?? 0) > 0;
         },
         show(i) {
             if (i < 0 || i >= this.items.length || i === this.index) return;
@@ -141,7 +255,7 @@
         stepByKey(event, step) {
             // Arrow keys belong to the player (seeking) or a form field when
             // one of those has focus.
-            if (!this.open || this.isFullscreen || this.items.length < 2) return;
+            if (!this.open || this.isFullscreen || this.items.length < 2 || this.dialogOpen()) return;
             if (event.target?.closest?.('media-player, input, textarea, select')) return;
             event.preventDefault();
             step === 1 ? this.next() : this.prev();
@@ -224,6 +338,7 @@
         }
     }"
     x-on:open-media-preview.window="openPreview($event.detail)"
+    x-on:media-renamed.window="renamed($event.detail)"
     x-show="open"
     x-transition.opacity
     x-transition:enter.duration.300ms
@@ -236,9 +351,26 @@
          "outside" and closed the modal — clicking a playback-speed option just dismissed
          the player. --}}
     @click.self="if (open && !isFullscreen) { stopMedia(); open = false; }"
-    @keydown.escape.window="if (open && !isFullscreen) { stopMedia(); open = false; }"
+    {{-- Captured, so that it comes before the dialogs' own handlers: Escape
+         closes a dialog first, then the viewer. --}}
+    @keydown.escape.window.capture="if (open && !isFullscreen && !dialogOpen() && !$event.target.closest?.('.mgd-player-actions')) { stopMedia(); open = false; }"
     @keydown.arrow-left.window="stepByKey($event, -1)"
     @keydown.arrow-right.window="stepByKey($event, 1)">
+    {{-- addPlayerActions() copies this into the player's control bar. --}}
+    <template x-ref="playerActions">
+        <div class="mgd-player-actions">
+            <button type="button" class="vds-button" data-action="edit" title="Edit title, source &amp; tags" aria-label="Edit title, source &amp; tags">
+                <x-heroicon-m-information-circle class="vds-icon" />
+            </button>
+            <button type="button" class="vds-button" data-action="menu" title="Menu" aria-label="Menu" aria-expanded="false">
+                <x-heroicon-m-bars-3 class="vds-icon" />
+            </button>
+            <div class="mgd-player-menu" hidden>
+                <button type="button" data-action="download"><x-heroicon-m-arrow-down-tray />Download</button>
+                <button type="button" class="danger" data-action="delete"><x-heroicon-m-trash /><span>Delete</span></button>
+            </div>
+        </div>
+    </template>
     <div class="relative w-full max-w-3xl bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden flex flex-col border border-white dark:border-gray-700">
         <!-- Modal header -->
         <div class="flex justify-between items-center p-3 border-b border-gray-200 dark:border-gray-700">

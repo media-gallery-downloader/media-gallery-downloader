@@ -20,12 +20,14 @@ class FailedDownload extends Model
         'status',
         'extra_args',
         'combine_args',
+        'tags',
     ];
 
     protected $casts = [
         'last_attempt_at' => 'datetime',
         'next_retry_at' => 'datetime',
         'combine_args' => 'boolean',
+        'tags' => 'array',
     ];
 
     /**
@@ -35,6 +37,43 @@ class FailedDownload extends Model
     public function downloadOptions(): DownloadOptions
     {
         return DownloadOptions::fromArray($this->only(['extra_args', 'combine_args']));
+    }
+
+    /**
+     * Record (or advance) the failure of a download.
+     *
+     * Reuses the URL's existing un-resolved row so retries don't accumulate
+     * duplicates, and ALWAYS goes through markFailed() so every failure
+     * advances the exponential backoff and the attempt cap. (Previously the
+     * row was reset to a fresh 'pending' with no next_retry_at, so the hourly
+     * retry task re-queued it immediately, forever.)
+     *
+     * @param  list<string>  $tags  for what a retry saves
+     */
+    public static function record(string $url, string $method, string $message, DownloadOptions $options, int $maxRetries = 5, array $tags = []): void
+    {
+        $row = self::where('url', $url)
+            ->whereIn('status', ['pending', 'retrying'])
+            ->latest('id')
+            ->first();
+
+        if (! $row) {
+            $row = self::create([
+                'url' => $url,
+                'method' => $method,
+                'error_message' => $message,
+                'status' => 'pending',
+                'retry_count' => 0,
+                'last_attempt_at' => now(),
+                ...$options->toArray(),
+                'tags' => $tags,
+            ]);
+        } else {
+            $row->method = $method;
+            $row->fill([...$options->toArray(), 'tags' => $tags]);
+        }
+
+        $row->markFailed($message, $maxRetries);
     }
 
     /**
@@ -70,7 +109,8 @@ class FailedDownload extends Model
     }
 
     /**
-     * Mark as failed with exponential backoff
+     * Mark as failed with exponential backoff. markRetrying() counts towards
+     * $maxRetries too, so the default of 5 makes 3 attempts in all.
      */
     public function markFailed(string $errorMessage, int $maxRetries = 5): void
     {
@@ -85,8 +125,9 @@ class FailedDownload extends Model
                 'next_retry_at' => null,
             ]);
         } else {
-            // Exponential backoff: 10min, 20min, 40min, 80min — then the 5th
-            // failure marks the row permanently 'failed' (no more auto-retries).
+            // Exponential backoff: 10 minutes after the first failed attempt
+            // (count 1), 40 after the second (count 3). The third marks the
+            // row permanently 'failed' (no more auto-retries).
             $delayMinutes = pow(2, $newRetryCount) * 5;
 
             $this->update([

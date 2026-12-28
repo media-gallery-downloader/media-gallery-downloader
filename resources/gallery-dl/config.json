@@ -7,5 +7,9 @@
             "tls12": false,
             "comments": 0
         }
+    },
+    "downloader": {
+        "//": "retries: a file gets 6 tries, a minute apart when the site answers 429. App\\Services\\GalleryDl\\GalleryDl ends the run while gallery-dl waits for the last one, so no request follows: 5 tries for a file that stays refused.",
+        "retries": 5
     }
 }

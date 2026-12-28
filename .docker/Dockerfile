@@ -3,7 +3,7 @@
 # =============================================================================
 # Built assets are arch-independent, so this stage always runs natively on the
 # build host — deno (V8) can SIGILL under qemu when emulating the arm64 leg.
-FROM --platform=$BUILDPLATFORM denoland/deno:2.9.9 AS frontend-builder
+FROM --platform=$BUILDPLATFORM denoland/deno:2.9.10 AS frontend-builder
 
 WORKDIR /app
 
@@ -63,6 +63,10 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Install system dependencies in a single layer
 # Note: -dev packages are only needed for PHP extension compilation and are cleaned up
+# igbinary and redis are pinned: unpinned, the installer takes a release
+# candidate of igbinary, and a newer phpredis can add configure prompts that the
+# base image's installer doesn't know (6.4.0 fails to build with 2.13.2). Check
+# `install-php-extensions --version` against its releases before raising these.
 RUN apt-get update && apt-get install -yqq --no-install-recommends --show-progress \
     # Required runtime dependencies
     curl \
@@ -101,9 +105,9 @@ RUN apt-get update && apt-get install -yqq --no-install-recommends --show-progre
     zip \
     intl \
     gd \
-    igbinary \
+    igbinary-3.2.16 \
     imagick \
-    redis \
+    redis-6.3.0 \
     pcov \
     # Remove dev libraries after extensions are compiled (saves ~200MB)
     && apt-get purge -y --auto-remove \
@@ -176,7 +180,7 @@ RUN apt-get update && apt-get install -yqq --no-install-recommends python3-pip \
 
 # yt-dlp nightly (owned by app user for in-app updates). The plain `yt-dlp`
 # asset is the arch-independent zipapp, run by the system python3.
-ARG YTDLP_VERSION=2026.12.18.232715
+ARG YTDLP_VERSION=2026.12.22.232701
 RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/${YTDLP_VERSION}/yt-dlp" -o /usr/local/bin/yt-dlp && \
     chmod a+rx /usr/local/bin/yt-dlp && \
     ln -sf /usr/local/bin/yt-dlp /usr/bin/youtube-dl
@@ -189,8 +193,8 @@ RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/downloa
 # app user owns the wheel so the in-app updater can replace it. Bumping
 # GALLERYDL_VERSION needs the wheel's sha256 from
 # https://pypi.org/pypi/gallery-dl/<version>/json as well.
-ARG GALLERYDL_VERSION=1.32.22
-ARG GALLERYDL_SHA256=f174599733cb80aa579efc14304850de9b1704f217b220b52bbd34f9d5187655
+ARG GALLERYDL_VERSION=1.32.23
+ARG GALLERYDL_SHA256=f21e8e5f821e631f5c0e4a38fb33603ce5c00a7cb7ff16866327296133eeac8c
 RUN apt-get update && apt-get install -yqq --no-install-recommends python3-requests python3-socks \
     && python3 -I -c "import urllib3.contrib.socks" \
     && apt-get clean \
@@ -207,7 +211,7 @@ RUN chmod a+rx /usr/local/bin/gallery-dl && gallery-dl --version
 # is set by BuildKit for each platform being built; anything without a Linux
 # deno build mapped here fails the build instead of shipping a foreign binary.
 ARG TARGETARCH
-ARG DENO_VERSION=2.9.9
+ARG DENO_VERSION=2.9.10
 RUN case "${TARGETARCH:-}" in \
         amd64) deno_arch=x86_64 ;; \
         arm64) deno_arch=aarch64 ;; \

@@ -47,7 +47,7 @@
     x-show="open"
     style="display: none"
     x-transition.opacity
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-75 p-4"
+    class="mgd-delete-modal fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-75 p-4"
     @keydown.escape.window="open = false">
     <div @click.away="open = false" class="relative w-full max-w-sm bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden border border-white dark:border-gray-700">
         <!-- Modal header -->

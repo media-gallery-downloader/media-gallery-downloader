@@ -2,9 +2,11 @@
 
 namespace App\Livewire;
 
+use App\Filament\Forms\DownloadLimitFields;
 use App\Models\Site;
 use App\Services\Download\InvalidYtDlpArgumentsException;
 use App\Services\Download\YtDlpArguments;
+use App\Services\Line\SiteLimits;
 use App\Services\Sites\CookieDomains;
 use App\Services\Sites\InvalidCookiesException;
 use App\Services\Sites\SiteLogin;
@@ -24,6 +26,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
@@ -46,6 +49,8 @@ class ManageSites extends Component implements HasForms, HasTable
             ->columns([
                 Tables\Columns\TextColumn::make('name')->weight('medium'),
                 Tables\Columns\TextColumn::make('domains')->badge(),
+                Tables\Columns\TextColumn::make('limits')
+                    ->state(fn (Site $record): string => self::limitsStatus($record)),
                 Tables\Columns\TextColumn::make('cookies')
                     ->state(fn (Site $record): string => self::cookieStatus($record))
                     ->description(fn (Site $record): ?HtmlString => self::loginStatus($record)),
@@ -87,6 +92,13 @@ class ManageSites extends Component implements HasForms, HasTable
             ->paginated(false);
     }
 
+    /**
+     * The settings page saved new defaults: handling the event draws the
+     * table again.
+     */
+    #[On('download-limits-saved')]
+    public function refreshLimits(): void {}
+
     public function render(): View
     {
         return view('livewire.manage-sites');
@@ -97,6 +109,8 @@ class ManageSites extends Component implements HasForms, HasTable
      */
     private function siteForm(?Site $site): array
     {
+        $defaults = SiteLimits::for(null);
+
         return [
             Forms\Components\TextInput::make('name')
                 ->required()
@@ -122,6 +136,17 @@ class ManageSites extends Component implements HasForms, HasTable
                         }
                     }
                 }]),
+            DownloadLimitFields::row(
+                DownloadLimitFields::simultaneous('simultaneous_downloads')
+                    ->label('Simultaneous downloads')
+                    ->placeholder((string) $defaults->simultaneous)
+                    ->helperText('Leave empty to use the default.'),
+                DownloadLimitFields::waitTime(
+                    'Wait time',
+                    self::optionalWait('wait_min', 'wait_max')->placeholder((string) $defaults->waitMin),
+                    self::optionalWait('wait_max', 'wait_min')->placeholder((string) $defaults->waitMax),
+                )->helperText('Leave empty to use the default.'),
+            ),
             Forms\Components\Textarea::make('extra_args')
                 ->label('Extra yt-dlp arguments')
                 ->rows(3)
@@ -172,6 +197,16 @@ class ManageSites extends Component implements HasForms, HasTable
     }
 
     /**
+     * One end of a site's own wait: empty only while the other end is.
+     */
+    private static function optionalWait(string $name, string $other): Forms\Components\TextInput
+    {
+        return Forms\Components\TextInput::make($name)
+            ->requiredWith($other)
+            ->validationMessages(['required_with' => 'Enter both wait times, or leave both empty.']);
+    }
+
+    /**
      * Name a site after the cookies.txt just attached and fill in its
      * domains, when the file is for one site. Never over something typed.
      */
@@ -207,6 +242,9 @@ class ManageSites extends Component implements HasForms, HasTable
             'domains' => Arr::wrap($data['domains'] ?? []),
             'extra_args' => (string) ($data['extra_args'] ?? ''),
             'combine_args' => (bool) ($data['combine_args'] ?? true),
+            'simultaneous_downloads' => self::wholeNumber($data['simultaneous_downloads'] ?? null),
+            'wait_min' => self::wholeNumber($data['wait_min'] ?? null),
+            'wait_max' => self::wholeNumber($data['wait_max'] ?? null),
         ])->save();
 
         $cookies = self::submittedCookies($data);
@@ -215,6 +253,14 @@ class ManageSites extends Component implements HasForms, HasTable
         }
 
         return $site;
+    }
+
+    /**
+     * A validated number input's value; null when it was left empty.
+     */
+    private static function wholeNumber(mixed $value): ?int
+    {
+        return filled($value) ? (int) $value : null;
     }
 
     /**
@@ -253,6 +299,28 @@ class ManageSites extends Component implements HasForms, HasTable
         } catch (InvalidCookiesException $e) {
             return $e->getMessage();
         }
+    }
+
+    /**
+     * The limits downloads from this site really get, its own or the defaults.
+     */
+    private static function limitsStatus(Site $site): string
+    {
+        if ($site->simultaneous_downloads === null && $site->wait_min === null && $site->wait_max === null) {
+            return 'Default';
+        }
+
+        $limits = SiteLimits::for($site);
+
+        $longest = $limits->longestWait();
+
+        $wait = match (true) {
+            $longest === 0 => 'no wait',
+            $limits->waitMin === $longest => "{$longest} s",
+            default => "{$limits->waitMin} to {$longest} s",
+        };
+
+        return "{$limits->simultaneous} at once, {$wait}";
     }
 
     private static function cookieStatus(Site $site): string

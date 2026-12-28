@@ -181,6 +181,11 @@ if ! php artisan tinker --execute="echo App\Models\Setting::count();" 2>/dev/nul
     php artisan db:seed --force --no-interaction 2>/dev/null || true
 fi
 
+# Before supervisor starts the workers: a download that ran when the container
+# stopped would otherwise hold up its site.
+log "Putting interrupted downloads back in line..."
+php artisan downloads:recover || warn "Could not put interrupted downloads back in line"
+
 # =============================================================================
 # Optimization (production only)
 # =============================================================================

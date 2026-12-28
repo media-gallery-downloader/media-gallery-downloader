@@ -12,7 +12,6 @@ use App\Services\Download\GalleryPlanKind;
 use App\Services\Download\GalleryPlanner;
 use App\Services\Download\GalleryResult;
 use App\Services\Download\YtDlpDownloadHandler;
-use App\Services\DownloadService;
 use App\Services\GalleryDl\GalleryDlException;
 use App\Services\GalleryDl\GalleryDlPost;
 use App\Services\GalleryDl\GalleryRefusedException;
@@ -32,7 +31,7 @@ beforeEach(function () {
     app()->useStoragePath($this->storageDir);
     mkdir(storage_path('app/temp'), 0755, true);
     Queue::fake();
-    app(DownloadService::class)->addToQueue('dl-1', GALLERY_URL, 'yt-dlp');
+    $this->job = startedDownload(GALLERY_URL);
 });
 
 afterEach(function () {
@@ -108,7 +107,7 @@ function albumPlanFor(string $fixture = 'reddit-gallery'): GalleryPlan
 
 function runGalleryJob(): void
 {
-    (new ProcessDownloadJob(GALLERY_URL, 'dl-1'))->handle();
+    test()->job->handle();
 }
 
 describe('gallery downloads in the download job', function () {

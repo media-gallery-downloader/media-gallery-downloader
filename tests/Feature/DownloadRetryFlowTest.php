@@ -8,9 +8,9 @@ uses(RefreshDatabase::class);
 
 /**
  * Regression: failed downloads must back off exponentially and stop for good
- * after 5 attempts. Previously each job failure reset its row to a fresh
- * 'pending' with no next_retry_at, so the hourly retry task re-queued it
- * immediately — a permanent retry loop.
+ * at a count of 5 (3 attempts, as a retry counts twice). Previously each job
+ * failure reset its row to a fresh 'pending' with no next_retry_at, so the
+ * hourly retry task re-queued it immediately — a permanent retry loop.
  */
 describe('download retry flow', function () {
     function invokeRecordFailure(ProcessDownloadJob $job, string $message): void

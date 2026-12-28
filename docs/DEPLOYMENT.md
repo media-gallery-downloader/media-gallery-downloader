@@ -110,7 +110,7 @@ docker compose pull
 docker compose up -d
 ```
 
-The application will automatically run any necessary database migrations on startup.
+The application will automatically run any necessary database migrations on startup. Downloads the update interrupted start again by themselves.
 
 > **Tip:** Check the [releases page](https://github.com/media-gallery-downloader/media-gallery-downloader/releases) for changelogs before updating.
 >
