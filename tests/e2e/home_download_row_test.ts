@@ -33,7 +33,7 @@ Deno.test('Home download row', async (t) => {
                             await page.goto(`${BASE_URL}/admin/home`);
 
                             const url = page.getByPlaceholder(
-                                'Enter video or gallery URL',
+                                'Paste a link, or a list with one link per line',
                             );
                             const gear = page.getByRole('button', {
                                 name:
@@ -78,13 +78,18 @@ Deno.test('Home download row', async (t) => {
                         });
                         await page.goto(`${BASE_URL}/admin/home`);
                         const url = page.getByPlaceholder(
-                            'Enter video or gallery URL',
+                            'Paste a link, or a list with one link per line',
                         );
 
                         await url.fill('not a url');
                         await url.press('Enter');
                         await page.getByText('Please enter a valid URL')
                             .waitFor({ timeout: 5000 });
+
+                        // Shift+Enter adds a line instead.
+                        await url.fill('still not a url');
+                        await url.press('Shift+Enter');
+                        assertEquals(await url.inputValue(), 'still not a url\n');
 
                         // A real URL gets queued; example.com has no media, so the
                         // download fails harmlessly (it shows up on the Logs page).

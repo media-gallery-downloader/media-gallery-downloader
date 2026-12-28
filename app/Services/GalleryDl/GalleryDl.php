@@ -4,9 +4,13 @@ namespace App\Services\GalleryDl;
 
 use App\Support\CommandSecrets;
 use App\Support\Deadline;
+use App\Support\DownloadCancelledException;
+use App\Support\StoppableProcess;
 use Closure;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessStartFailedException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 use Throwable;
 
@@ -42,6 +46,9 @@ class GalleryDl
     private const MAX_REDIRECTS = 3;
 
     private const RUN_CONFIG = '.mgd-gallery-dl.json';
+
+    /** What the error of a run says that was ended for it (see slowDownLine()). */
+    public const ASKED_TO_SLOW_DOWN = 'The site asks to slow down (Too Many Requests).';
 
     /** @var Closure(list<string>): Process */
     private Closure $processFactory;
@@ -85,11 +92,14 @@ class GalleryDl
     /**
      * Download the given (non-ytdl) items of the post at $url into $directory,
      * each as item_<index>.<extension>. Returns gallery-dl's error output,
-     * empty when it reported none; check each item with fileFor().
+     * empty when it reported none, or why the run was ended; check each item
+     * with fileFor().
      * $onFile(int $index) is called as each file is saved.
      *
      * @param  list<GalleryDlItem>  $items
      * @param  (callable(int): void)|null  $onFile
+     *
+     * @throws DownloadCancelledException when the download was cancelled
      */
     public function download(string $url, array $items, string $directory, GalleryDlRunOptions $options, ?callable $onFile = null): string
     {
@@ -136,6 +146,8 @@ class GalleryDl
 
         try {
             $process = $this->run($command, $directory, (int) config('mgd.timeouts.download', 6000), $onOutput);
+        } catch (DownloadCancelledException $e) {
+            throw $e;
         } catch (Throwable $e) {
             return CommandSecrets::redact($e->getMessage(), $command);
         } finally {
@@ -232,6 +244,8 @@ class GalleryDl
             $process = $this->run($command, $workingDirectory, (int) config('mgd.timeouts.metadata', 120));
         } catch (ProcessStartFailedException $e) {
             throw self::unavailable($e->getMessage(), $command);
+        } catch (DownloadCancelledException $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw new GalleryDlException('gallery-dl could not read the post: '.$e->getMessage(), 0, $e);
         }
@@ -259,7 +273,7 @@ class GalleryDl
             // refused connection, an HTTP status) may be only in gallery-dl's
             // warnings.
             $reason = rtrim($e->getMessage());
-            $warnings = self::warnings($process);
+            $warnings = self::reported($process, 'warning|error');
 
             if ($warnings !== '') {
                 $reason .= (preg_match('/[.!?]$/', $reason) ? '' : '.').' gallery-dl also reported: '.$warnings;
@@ -270,14 +284,46 @@ class GalleryDl
     }
 
     /**
-     * gallery-dl's own warning and error lines ("[reddit][warning] ..."),
+     * gallery-dl's own lines of these levels ("[reddit][warning] ..."),
      * without their prefixes, the last three at most.
+     *
+     * @param  string  $levels  separated by "|"
      */
-    private static function warnings(Process $process): string
+    private static function reported(Process $process, string $levels): string
     {
-        preg_match_all('/^\[[^\]]+\]\[(?:warning|error)\]\s*(.+)$/m', $process->getErrorOutput(), $matches);
+        preg_match_all("/^\[[^\]]+\]\[(?:{$levels})\]\s*(.+)$/m", self::withoutPhotoWaits($process->getErrorOutput()), $matches);
 
         return implode('; ', array_slice(array_unique(array_map('trim', $matches[1])), -3));
+    }
+
+    /**
+     * The first line in $errorOutput that says the site asks to slow down:
+     * gallery-dl is about to wait until a rate limit is over, or it got a 429
+     * for a file and has one more try at most. It waits a minute before that
+     * one, time enough to end it first (config.json gives it a try more for
+     * this).
+     */
+    private static function slowDownLine(string $errorOutput): ?string
+    {
+        preg_match_all(
+            // "(4/6)" after a refused file: try 4 of 6.
+            '/^\[[^\]\n]+\]\[(?:info|warning)\] (Waiting for .*\((?:rate limit|429 Too Many Requests)\)|\'429 .*\((\d+)\/(\d+)\))$/m',
+            self::withoutPhotoWaits($errorOutput),
+            $lines,
+            PREG_SET_ORDER,
+        );
+
+        return array_find($lines, fn (array $line): bool => ! isset($line[2]) || $line[2] >= $line[3] - 1)[1] ?? null;
+    }
+
+    /**
+     * $errorOutput without the waits of gallery-dl's Facebook extractor for a
+     * photo page that lacks the photo's address. It calls them a 429, but the
+     * site refused nothing.
+     */
+    private static function withoutPhotoWaits(string $errorOutput): string
+    {
+        return (string) preg_replace('/^(\[facebook\]\[warning\] Failed to find photo .*\n)\[facebook\]\[info\] Waiting for .*\n?/m', '$1', $errorOutput);
     }
 
     /**
@@ -306,6 +352,10 @@ class GalleryDl
     }
 
     /**
+     * Run $command, and end it once it says that the site asks to slow down.
+     * Its exit status or its listing may not tell: many extractors catch the
+     * error of one item and go on with the next.
+     *
      * @param  list<string>  $command
      * @param  (callable(string, string): void)|null  $onOutput
      */
@@ -321,7 +371,29 @@ class GalleryDl
         }
 
         $process->setTimeout(app(Deadline::class)->cap($timeout));
-        $process->run($onOutput);
+
+        $errorOutput = '';
+        // Also gets what a run that ended by itself printed last.
+        $watch = function (string $type, string $buffer) use (&$errorOutput, $onOutput): void {
+            if ($onOutput !== null) {
+                $onOutput($type, $buffer);
+            }
+
+            // A line can come in pieces, so look at all of it so far.
+            if ($type === Process::ERR && ($line = self::slowDownLine($errorOutput .= $buffer)) !== null) {
+                throw new RuntimeException(self::ASKED_TO_SLOW_DOWN." gallery-dl reported: {$line}");
+            }
+        };
+
+        try {
+            StoppableProcess::run($process, $watch);
+        } catch (ProcessTimedOutException $e) {
+            // What it was doing can be the reason, such as asking a site that
+            // slows it down.
+            $reported = self::reported($process, 'info|warning|error');
+
+            throw $reported === '' ? $e : new RuntimeException("{$e->getMessage()} gallery-dl last reported: {$reported}", 0, $e);
+        }
 
         return $process;
     }
@@ -385,7 +457,7 @@ class GalleryDl
 
     private static function errorOutput(Process $process): string
     {
-        $output = trim($process->getErrorOutput()) ?: trim($process->getOutput());
+        $output = trim(self::withoutPhotoWaits($process->getErrorOutput())) ?: trim($process->getOutput());
         $lines = array_slice(preg_split('/\R/', $output) ?: [], -5);
 
         return trim(implode("\n", $lines)) ?: "gallery-dl exited with status {$process->getExitCode()}";

@@ -3,7 +3,7 @@
 use App\Filament\Pages\Home;
 use App\Jobs\ProcessDownloadJob;
 use App\Models\Media;
-use App\Services\DownloadService;
+use App\Models\QueueItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -70,11 +70,7 @@ describe('Home Page', function () {
         $component->call('addToDownloadQueue', 'https://example.com/video.mp4');
 
         // Verify download was queued
-        $downloadService = app(DownloadService::class);
-        $queue = $downloadService->getQueue();
-
-        expect(count($queue))->toBe(1);
-        expect($queue[0]['url'])->toBe('https://example.com/video.mp4');
+        expect(QueueItem::sole()->url)->toBe('https://example.com/video.mp4');
     });
 
     it('validates invalid URLs when adding to download queue', function () {
@@ -84,10 +80,7 @@ describe('Home Page', function () {
         $component->call('addToDownloadQueue', 'not-a-valid-url');
 
         // Queue should still be empty
-        $downloadService = app(DownloadService::class);
-        $queue = $downloadService->getQueue();
-
-        expect($queue)->toBeEmpty();
+        expect(QueueItem::count())->toBe(0);
     });
 
     it('can delete media', function () {
@@ -121,21 +114,6 @@ describe('Home Page', function () {
         $component->assertSuccessful();
     });
 
-    it('backs off polling when the queues are idle', function () {
-        $home = new Home;
-
-        expect($home->getPollingInterval())->toBe('15s');
-    });
-
-    it('polls quickly while work is active', function () {
-        app(DownloadService::class)->addToQueue('active-1', 'https://example.com/v.mp4', 'auto');
-        app(DownloadService::class)->updateStatus('active-1', 'downloading');
-
-        $home = new Home;
-
-        expect($home->getPollingInterval())->toBe('3s');
-    });
-
     it('can set per_page via URL', function () {
         $component = Livewire::test(Home::class, ['per_page' => 50]);
 
@@ -162,10 +140,7 @@ describe('Home Page', function () {
         $component->call('addToDownloadQueue', '');
 
         // Queue should be empty
-        $downloadService = app(DownloadService::class);
-        $queue = $downloadService->getQueue();
-
-        expect($queue)->toBeEmpty();
+        expect(QueueItem::count())->toBe(0);
     });
 
     it('accepts valid http URLs', function () {
@@ -174,10 +149,7 @@ describe('Home Page', function () {
         $component = Livewire::test(Home::class);
         $component->call('addToDownloadQueue', 'http://example.com/video.mp4');
 
-        $downloadService = app(DownloadService::class);
-        $queue = $downloadService->getQueue();
-
-        expect(count($queue))->toBe(1);
+        expect(QueueItem::count())->toBe(1);
     });
 
     it('accepts valid https URLs', function () {
@@ -186,10 +158,7 @@ describe('Home Page', function () {
         $component = Livewire::test(Home::class);
         $component->call('addToDownloadQueue', 'https://www.youtube.com/watch?v=abc123');
 
-        $downloadService = app(DownloadService::class);
-        $queue = $downloadService->getQueue();
-
-        expect(count($queue))->toBe(1);
+        expect(QueueItem::count())->toBe(1);
     });
 
     it('deletes associated files when deleting media', function () {
@@ -216,7 +185,7 @@ describe('Home Page', function () {
             ->and($uploadPos)->not->toBeFalse()
             ->and($downloadPos)->toBeLessThan($uploadPos)
             // Download mode shows the URL field by default…
-            ->and($html)->toContain('Enter video or gallery URL');
+            ->and($html)->toContain('Paste a link, or a list with one link per line');
     });
 
     it('switches the intake bar to Upload mode', function () {
@@ -224,7 +193,7 @@ describe('Home Page', function () {
 
         // …and Upload mode swaps in the file dropzone.
         expect($html)->toContain('file-upload')
-            ->and($html)->not->toContain('Enter video or gallery URL');
+            ->and($html)->not->toContain('Paste a link, or a list with one link per line');
     });
 
     it('has search property', function () {

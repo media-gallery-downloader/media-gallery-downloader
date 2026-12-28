@@ -2,92 +2,63 @@
 
 namespace App\Services;
 
-use App\Jobs\ProcessDownloadJob;
 use App\Models\FailedDownload;
-use App\Models\QueueItem;
 use App\Services\Download\DownloadOptions;
+use App\Services\Line\DownloadLine;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
 class DownloadService
 {
     /**
-     * Add a URL to the download queue and dispatch the job. $options (the
-     * one-off yt-dlp arguments) are kept on the queue item too, so retrying
-     * it asks for the same.
+     * Put a URL in the download line and start what is due. $options (the
+     * one-off yt-dlp arguments) are kept on the queue item, so retrying it
+     * asks for the same.
+     *
+     * @param  list<string>  $tags  for what it saves
      */
-    public function downloadFromUrl(string $url, string $downloadId, ?DownloadOptions $options = null): void
+    public function downloadFromUrl(string $url, string $downloadId, ?DownloadOptions $options = null, int $priority = DownloadLine::PRIORITY_USER, array $tags = []): void
     {
-        $options ??= DownloadOptions::none();
-
         Log::info('Adding download to queue', [
             'url' => $url,
             'downloadId' => $downloadId,
         ]);
 
-        // Record the queued job (atomic single-row insert) and dispatch.
-        $this->addToQueue($downloadId, $url, 'auto', $options);
-
-        // Dispatch the download job
-        ProcessDownloadJob::dispatch($url, $downloadId, $options->extraArgs, $options->combineArgs)
-            ->onQueue('downloads'); // Use a specific queue for downloads
+        $line = app(DownloadLine::class);
+        $line->add($downloadId, $url, $options ?? DownloadOptions::none(), $priority, tags: $tags);
+        $line->start();
     }
 
     /**
-     * Queue a failed download again with the options it was started with.
+     * Put a list of URLs in the download line as one group and start what is
+     * due. $options apply to each of them.
+     *
+     * @param  list<string>  $urls
+     * @return int how many were added: those in line already are not
      */
-    public function retryFailed(FailedDownload $failed): void
+    public function downloadList(string $name, array $urls, ?DownloadOptions $options = null): int
     {
-        $this->downloadFromUrl($failed->url, uniqid('retry_'), $failed->downloadOptions());
+        $line = app(DownloadLine::class);
+        $added = $line->addGroup($name, $urls, $options ?? DownloadOptions::none());
+        $line->start();
+
+        return $added;
     }
 
-    public function getQueue(): array
+    /**
+     * Queue a failed download again with the options it was started with. An
+     * automatic retry waits behind the links the user adds. One that still
+     * shows in its group is retried there.
+     */
+    public function retryFailed(FailedDownload $failed, bool $automatic = false): void
     {
-        return QueueItem::where('type', 'download')
-            ->orderBy('id')
-            ->get()
-            ->map(fn (QueueItem $item) => array_merge([
-                'id' => $item->queue_id,
-                'url' => $item->url,
-                'method' => $item->method,
-                'status' => $item->status,
-                'added_at' => $item->created_at?->toISOString(),
-            ], $item->meta ?? []))
-            ->all();
-    }
+        $priority = $automatic ? DownloadLine::PRIORITY_BACKGROUND : DownloadLine::PRIORITY_USER;
 
-    public function addToQueue(string $id, string $url, string $method, ?DownloadOptions $options = null): void
-    {
-        $values = ['type' => 'download', 'url' => $url, 'method' => $method, 'status' => 'queued'];
-        if ($options !== null) {
-            $values['meta'] = $options->toArray();
-        }
-
-        QueueItem::updateOrCreate(['queue_id' => $id], $values);
-    }
-
-    public function updateStatus(string $id, string $status, array $extra = []): void
-    {
-        $item = QueueItem::where('queue_id', $id)->first();
-        if (! $item) {
+        if (app(DownloadLine::class)->retryInGroup($failed->url, $priority)) {
             return;
         }
 
-        $item->status = $status;
-        if (! empty($extra)) {
-            $item->meta = array_merge($item->meta ?? [], $extra);
-        }
-        $item->save();
-    }
-
-    public function removeFromQueue(string $id): void
-    {
-        QueueItem::where('queue_id', $id)->delete();
-    }
-
-    public function clearQueue(): void
-    {
-        QueueItem::where('type', 'download')->delete();
+        $this->downloadFromUrl($failed->url, uniqid('retry_'), $failed->downloadOptions(), $priority, $failed->tags ?? []);
     }
 
     /**

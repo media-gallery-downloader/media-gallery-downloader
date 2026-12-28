@@ -1,6 +1,10 @@
 <?php
 
 use App\Services\Download\DirectDownloadHandler;
+use App\Support\Cancellation;
+use App\Support\DownloadCancelledException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
 function assertPublicUrl(string $url): void
@@ -51,4 +55,14 @@ describe('DirectDownloadHandler storage', function () {
 
         @unlink($file);
     });
+});
+
+it('reports a cancel as one, not as the failed request it causes', function () {
+    Http::fake(fn () => throw new ConnectionException('cURL error 42: Callback aborted'));
+    // No run token, so not (or no longer) a running download.
+    app()->instance(Cancellation::class, Cancellation::for('dl-1', ''));
+    $download = new ReflectionMethod(DirectDownloadHandler::class, 'downloadFile');
+
+    expect(fn () => $download->invoke(new DirectDownloadHandler, 'https://example.com/v.mp4', storage_path('framework/testing/never-written')))
+        ->toThrow(DownloadCancelledException::class);
 });

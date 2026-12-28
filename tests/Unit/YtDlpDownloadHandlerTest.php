@@ -57,7 +57,7 @@ describe('YtDlpDownloadHandler commands', function () {
         $helper = fakeYtDlpArgumentHelper(['changed' => ['headers', 'impersonate']]);
 
         expect(callYtDlpHandler('buildMetadataCommand', 'https://example.com/watch?v=1', $this->copy))->toBe([
-            'yt-dlp', '--no-playlist', '--dump-json',
+            'yt-dlp', '--no-playlist', '--dump-json', '--flat-playlist',
             '--cookies', $this->copy->path,
             '--impersonate', 'firefox', '--add-headers', 'Referer: https://example.com',
             '--', 'https://example.com/watch?v=1',

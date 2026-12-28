@@ -7,6 +7,8 @@ use App\Jobs\GenerateThumbnailJob;
 use App\Models\Album;
 use App\Models\Media;
 use App\Services\FaststartService;
+use App\Support\Cancellation;
+use App\Support\DownloadCancelledException;
 use App\Support\ImageType;
 use App\Support\MediaFilename;
 use Illuminate\Http\File;
@@ -18,6 +20,13 @@ use Illuminate\Support\Facades\Storage;
  */
 class MediaStorer
 {
+    /**
+     * @throws DownloadCancelledException when the download was cancelled
+     *                                    before its file is copied. The answer can be
+     *                                    2 seconds old (see Cancellation): after a
+     *                                    cancel in that time, as after the copy, the
+     *                                    file stays
+     */
     public function store(
         string $filePath,
         string $displayName,
@@ -52,6 +61,7 @@ class MediaStorer
         $fileName = MediaFilename::generate($displayName, time(), MediaFilename::extensionFor($filePath, $mimeType));
         $path = 'media/'.$fileName;
 
+        app(Cancellation::class)->check();
         Storage::disk('public')->putFileAs('media', new File($filePath), $fileName);
 
         $media = Media::create([

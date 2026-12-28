@@ -4,6 +4,8 @@ namespace App\Services\Download;
 
 use App\Helpers\MimeTypeHelper;
 use App\Models\Media;
+use App\Support\Cancellation;
+use App\Support\DownloadCancelledException;
 use App\Support\MediaFilename;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -94,35 +96,48 @@ class DirectDownloadHandler extends BaseDownloadHandler
 
     /**
      * Download the file using HTTP client
+     *
+     * @throws DownloadCancelledException when the download was cancelled
      */
     protected function downloadFile(string $url, string $outputPath): Response
     {
         $maxBytes = (int) config('mgd.downloads.max_download_bytes', 0);
 
-        $response = Http::withOptions([
-            'sink' => $outputPath,
-            'timeout' => $this->timeout,
-            // Re-validate every redirect hop so a public URL can't bounce us to
-            // an internal address (SSRF via redirect).
-            'allow_redirects' => [
-                'max' => 5,
-                'strict' => true,
-                'referer' => false,
-                'protocols' => ['http', 'https'],
-                'on_redirect' => function ($request, $response, $uri) {
-                    $this->assertPublicUrl((string) $uri);
-                },
-            ],
-            // Abort early if the server advertises a body larger than the cap.
-            'on_headers' => function ($response) use ($maxBytes) {
-                if ($maxBytes > 0) {
-                    $length = (int) ($response->getHeaderLine('Content-Length'));
-                    if ($length > $maxBytes) {
-                        throw new \Exception('File exceeds the maximum allowed download size.');
+        $cancellation = app(Cancellation::class);
+
+        try {
+            $response = Http::withOptions([
+                'sink' => $outputPath,
+                'timeout' => $this->timeout,
+                // Re-validate every redirect hop so a public URL can't bounce us to
+                // an internal address (SSRF via redirect).
+                'allow_redirects' => [
+                    'max' => 5,
+                    'strict' => true,
+                    'referer' => false,
+                    'protocols' => ['http', 'https'],
+                    'on_redirect' => function ($request, $response, $uri) {
+                        $this->assertPublicUrl((string) $uri);
+                    },
+                ],
+                // Abort early if the server advertises a body larger than the cap.
+                'on_headers' => function ($response) use ($maxBytes) {
+                    if ($maxBytes > 0) {
+                        $length = (int) ($response->getHeaderLine('Content-Length'));
+                        if ($length > $maxBytes) {
+                            throw new \Exception('File exceeds the maximum allowed download size.');
+                        }
                     }
-                }
-            },
-        ])->get($url);
+                },
+                // Called about once a second, also while the server sends nothing.
+                'progress' => fn () => $cancellation->check(),
+            ])->get($url);
+        } catch (\Throwable $e) {
+            // The HTTP client wraps what a callback throws.
+            $cancellation->check();
+
+            throw $e;
+        }
 
         if ($response->failed()) {
             throw new \Exception('Error downloading file. Status: '.$response->status());

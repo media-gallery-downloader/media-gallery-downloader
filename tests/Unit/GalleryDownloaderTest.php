@@ -331,6 +331,75 @@ describe('GalleryDownloader albums', function () {
             ->and(Album::count())->toBe(1);
     });
 
+    it('still stores the files of a throttled gallery-dl run, and asks yt-dlp for nothing', function () {
+        fakeGalleryDlDownloads(skip: [2], errorOutput: '[download][error] HTTP 429 Too Many Requests');
+        $ytDlp = fakeYtDlpFetches();
+
+        $result = downloadGallery(albumPlan('mixed'));
+
+        expect($ytDlp)->toHaveCount(0)
+            ->and(Album::sole()->items->pluck('position')->all())->toBe([1, 3])
+            ->and($result->errors)->toHaveCount(1)
+            ->and($result->errors[0])->toStartWith('Item 2: ')->toContain('429');
+    });
+
+    it('carries on when gallery-dl got every file despite a 429', function () {
+        fakeGalleryDlDownloads(errorOutput: '[downloader.http][warning] 429 Too Many Requests');
+        $ytDlp = fakeYtDlpFetches();
+
+        $result = downloadGallery(albumPlan('mixed'));
+
+        expect($ytDlp)->toHaveCount(1)
+            ->and($result->partial)->toBeFalse();
+    });
+
+    it('starts no further gallery-dl run after a throttled one', function () {
+        $galleryDl = fakeGalleryDlDownloads(skip: [1], errorOutput: '[download][error] HTTP 429 Too Many Requests');
+        $url = 'https://www.reddit.com/r/x/comments/lnk0002/y/';
+        $post = GalleryDlPost::fromJson(galleryDlFixture('reddit-with-links'), $url)
+            ->withLinkedPosts([GalleryDlPost::fromJson(galleryDlFixture('imgur-album'), 'https://imgur.com/a/AbC1234')], []);
+
+        $result = downloadGallery(new GalleryPlan(GalleryPlanKind::Album, $post), $url);
+
+        expect($galleryDl)->toHaveCount(1)
+            ->and($result->errors[0])->toStartWith('Item 1: ')->toContain('429');
+    });
+
+    it('asks the site for nothing more once a run was ended for it, even when that run got its files', function (GalleryPlan $plan, int $saved) {
+        $error = GalleryDl::ASKED_TO_SLOW_DOWN.' gallery-dl reported: Waiting for 8 minutes until 12:00:00 (rate limit)';
+        $galleryDl = fakeGalleryDlDownloads(errorOutput: $error);
+        $ytDlp = fakeYtDlpFetches();
+
+        $result = downloadGallery($plan, $plan->post->url);
+
+        expect($galleryDl)->toHaveCount(1)
+            ->and($ytDlp)->toHaveCount(0)
+            ->and(Album::sole()->items)->toHaveCount($saved)
+            ->and($result->partial)->toBeTrue()
+            ->and($result->errors[0])->toContain($error);
+    })->with([
+        'a video left for yt-dlp' => fn () => [albumPlan('mixed'), 3],
+        'a linked post left' => fn () => [new GalleryPlan(GalleryPlanKind::Album, GalleryDlPost::fromJson(galleryDlFixture('reddit-with-links'), 'https://www.reddit.com/r/x/comments/lnk0002/y/')
+            ->withLinkedPosts([GalleryDlPost::fromJson(galleryDlFixture('imgur-album'), 'https://imgur.com/a/AbC1234')], [])), 1],
+    ]);
+
+    it('has nothing left to retry when a run was ended after its last file', function () {
+        fakeGalleryDlDownloads(errorOutput: GalleryDl::ASKED_TO_SLOW_DOWN);
+
+        expect(downloadGallery(albumPlan('reddit-gallery'))->partial)->toBeFalse();
+    });
+
+    it('puts the throttled item\'s error before the others', function () {
+        fakeGalleryDlDownloads(skip: [2]);
+        fakeYtDlpFetches('HTTP Error 429: Too Many Requests');
+
+        $result = downloadGallery(albumPlan('mixed'));
+
+        expect($result->errors)->toHaveCount(2)
+            ->and($result->errors[0])->toStartWith('Item 4: ')->toContain('429')
+            ->and($result->errors[1])->toStartWith('Item 2: ');
+    });
+
     it('reports an item gallery-dl did not save with its error output', function () {
         fakeGalleryDlDownloads(skip: [2], errorOutput: '[download][error] HTTP 404 for https://i.redd.it/shakira2.jpg');
 

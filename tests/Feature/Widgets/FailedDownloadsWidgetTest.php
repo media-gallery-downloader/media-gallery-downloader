@@ -2,6 +2,7 @@
 
 use App\Filament\Widgets\FailedDownloadsWidget;
 use App\Models\FailedDownload;
+use App\Models\QueueItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -154,6 +155,19 @@ describe('FailedDownloadsWidget', function () {
         // The status should change from pending
         $updated = FailedDownload::find($failed->id);
         expect($updated->status)->toBeIn(['retrying', 'failed', 'resolved']);
+    });
+
+    it('puts a link in line once when Retry is pressed twice', function () {
+        Queue::fake();
+        $failed = FailedDownload::factory()->create(['url' => 'https://example.com/video.mp4', 'status' => 'failed']);
+
+        Livewire::test(FailedDownloadsWidget::class)
+            ->call('retryDownload', $failed->id)
+            ->assertNotified('Download queued for retry')
+            ->call('retryDownload', $failed->id)
+            ->assertNotified('Already in the queue');
+
+        expect(QueueItem::count())->toBe(1);
     });
 
     it('handles retry for non-existent failed download', function () {

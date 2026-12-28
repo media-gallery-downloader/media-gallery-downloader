@@ -22,6 +22,16 @@ class MaintenanceSettings extends Settings
 
     public bool $captions_own_language;
 
+    // Downloads at once, all sites together
+    public int $download_max_running;
+
+    // Download limits per site, unless a site sets its own (see SiteLimits)
+    public int $download_simultaneous;
+
+    public int $download_wait_min; // seconds
+
+    public int $download_wait_max;
+
     // Deno Update Schedule
     public array $deno_schedule_days;
 

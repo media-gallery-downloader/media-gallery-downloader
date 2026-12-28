@@ -1,9 +1,16 @@
-import { chromium, firefox } from "playwright";
+import { chromium, firefox, type Locator, type Page } from "playwright";
 import { assert } from "@std/assert";
 
 const BASE_URL = Deno.env.get("APP_URL") || "https://mgd.localhost";
 const TEST_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 const TEST_VIDEO_ID = new URL(TEST_VIDEO_URL).searchParams.get("v");
+
+// At the default limits a site's next download waits up to 100 seconds after
+// the last one, here the one of the browser before.
+const LONGEST_WAIT_SECONDS = 100;
+const DOWNLOAD_SECONDS = 60;
+// From a download's end to its tile: an open page looks for it every 5 seconds.
+const TILE_SECONDS = 15;
 
 const BROWSERS = [
     { name: "chromium", launcher: chromium },
@@ -50,6 +57,74 @@ async function existingTestVideoIds(): Promise<number[] | null> {
         return Array.isArray(ids) && ids.every(Number.isInteger) ? ids : null;
     } catch {
         return null;
+    }
+}
+
+/**
+ * What the Queue page says about the test video: whether it still waits or
+ * runs, and the text of its entries. One that failed is listed only until an
+ * open page has shown its message, so it may just be gone.
+ */
+async function testVideoInQueue(
+    queuePage: Page
+): Promise<{ inLine: boolean; text: string }> {
+    await queuePage.goto(`${BASE_URL}/admin/queue`);
+
+    const entries = await queuePage
+        .getByRole("list", { name: "Downloads" })
+        .getByRole("listitem")
+        .filter({ has: queuePage.locator(`[title="${TEST_VIDEO_URL}"]`) })
+        .allInnerTexts();
+    // The page lists only the first of many waiting downloads.
+    const unlisted = await queuePage.getByText("more waiting").count();
+
+    return {
+        inLine:
+            entries.some((text) => !/^(Failed|Skipped)$/m.test(text)) ||
+            (entries.length === 0 && unlisted > 0),
+        text: entries.join("\n"),
+    };
+}
+
+/**
+ * Wait until the gallery shows more tiles than before: long enough for the
+ * download to wait its turn, but no longer once it has ended without one.
+ */
+async function waitForNewTile(
+    name: string,
+    queuePage: Page,
+    tiles: Locator,
+    initialCount: number
+): Promise<void> {
+    const limit = LONGEST_WAIT_SECONDS + DOWNLOAD_SECONDS + TILE_SECONDS;
+    const started = Date.now();
+    let lastInLine = started;
+
+    while (true) {
+        // The gallery refreshes by itself: reloading it would hide it if not.
+        const count = await tiles.count();
+        console.log(`[${name}] Current media count: ${count}`);
+        if (count > initialCount) return;
+
+        const { inLine, text } = await testVideoInQueue(queuePage);
+        const now = Date.now();
+        if (inLine) {
+            lastInLine = now;
+        } else if (text !== "") {
+            throw new Error(`The download ended without a new item:\n${text}`);
+        } else if (now - lastInLine > TILE_SECONDS * 1000) {
+            throw new Error(
+                "The download ended, but no new item appeared. If it failed, the Logs page says why."
+            );
+        }
+
+        if (now - started > limit * 1000) {
+            // This also says when the site is paused after too many requests.
+            const queue = await queuePage.getByRole("main").innerText();
+            throw new Error(`No new item after ${limit} seconds:\n${queue}`);
+        }
+
+        await queuePage.waitForTimeout(5000);
     }
 }
 
@@ -163,9 +238,13 @@ for (const { name, launcher } of BROWSERS) {
                         );
                     }
 
+                    const queuePage = await context.newPage();
+
                     try {
                         // Find the URL input
-                        const urlInput = page.locator('input[type="url"]');
+                        const urlInput = page.getByPlaceholder(
+                            "Paste a link, or a list with one link per line"
+                        );
                         await urlInput.waitFor({ state: "visible" });
                         await urlInput.fill(TEST_VIDEO_URL);
 
@@ -173,7 +252,11 @@ for (const { name, launcher } of BROWSERS) {
                         // Media header also has a "Download" mode pill, and
                         // every gallery card a "Download" menu item.
                         const downloadButton = page.getByRole("button", {
-                            name: "Start Download",
+                            // Once the link was checked, for a video the
+                            // library has.
+                            name: existingIds?.length
+                                ? "Download again"
+                                : "Start Download",
                         });
                         await downloadButton.click();
 
@@ -194,39 +277,17 @@ for (const { name, launcher } of BROWSERS) {
                         }
 
                         console.log(
-                            `[${name}] Waiting for download to complete and appear in list (up to 60s)...`
+                            `[${name}] Waiting for download to complete and appear in list...`
                         );
-
-                        let found = false;
-                        for (let i = 0; i < 12; i++) {
-                            // 12 * 5s = 60s
-                            // We rely on auto-refresh now, so no page reload
-                            // await page.goto(`${BASE_URL}/admin/home?per_page=100`);
-                            // await page.waitForLoadState("networkidle");
-
-                            const newCount = await page
-                                .locator(galleryItemSelector)
-                                .count();
-                            console.log(
-                                `[${name}] Current media count: ${newCount}`
-                            );
-
-                            if (newCount > initialCount) {
-                                found = true;
-                                break;
-                            }
-
-                            console.log(
-                                `[${name}] New item not found yet, waiting...`
-                            );
-                            await page.waitForTimeout(5000);
-                        }
-
-                        assert(
-                            found,
-                            "New media item should appear in the list"
+                        await waitForNewTile(
+                            name,
+                            queuePage,
+                            page.locator(galleryItemSelector),
+                            initialCount
                         );
                     } finally {
+                        await queuePage.close();
+
                         // Cleanup: only the copies this run downloaded.
                         if (existingIds !== null) {
                             console.log(

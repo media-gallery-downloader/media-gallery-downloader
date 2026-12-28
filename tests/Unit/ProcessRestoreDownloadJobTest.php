@@ -4,6 +4,7 @@ use App\Jobs\ProcessDownloadJob;
 use App\Jobs\ProcessRestoreDownloadJob;
 use App\Models\CaptionSource;
 use App\Models\Media;
+use App\Models\QueueItem;
 use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\GalleryDl\GalleryDlPost;
@@ -26,7 +27,15 @@ function restoreJobRunning(string $code, int $mediaId = 1): ProcessRestoreDownlo
 {
     app()->instance(YtDlpDownloadHandler::class, ytDlpHandlerRunning($code, title: 'Clip'));
 
-    return new ProcessRestoreDownloadJob($mediaId);
+    return startedRestore($mediaId);
+}
+
+/** The job of a restore the line has handed to a worker. */
+function startedRestore(int $mediaId): ProcessRestoreDownloadJob
+{
+    startedDownload('https://example.com/restore', attributes: ['meta' => ['restore_media_id' => $mediaId]]);
+
+    return new ProcessRestoreDownloadJob($mediaId, 'dl-1', QueueItem::sole()->run_token);
 }
 
 describe('ProcessRestoreDownloadJob videos', function () {
@@ -65,7 +74,7 @@ describe('ProcessRestoreDownloadJob videos', function () {
             }
         });
 
-        (new ProcessRestoreDownloadJob($this->media->id))->handle();
+        startedRestore($this->media->id)->handle();
 
         expect($calls)->toHaveCount(1)
             ->and($calls[0]['url'])->toBe('https://example.com/watch?v=1')
@@ -164,7 +173,7 @@ describe('ProcessRestoreDownloadJob images', function () {
             'thumbnail_path' => null,
         ]);
 
-        (new ProcessRestoreDownloadJob($media->id))->handle();
+        startedRestore($media->id)->handle();
 
         $media->refresh();
         expect($calls->getArrayCopy())->toBe([
@@ -200,7 +209,7 @@ describe('ProcessRestoreDownloadJob images', function () {
             'path' => 'media/missing.jpg',
         ]);
 
-        (new ProcessRestoreDownloadJob($media->id))->handle();
+        startedRestore($media->id)->handle();
 
         expect(Storage::disk('public')->allFiles('media'))->toHaveCount(1)
             ->and(Storage::disk('public')->allFiles('media')[0])->toEndWith('.jpg');
@@ -240,7 +249,7 @@ describe('ProcessRestoreDownloadJob images', function () {
             'path' => 'media/missing.jpg',
         ]);
 
-        (new ProcessRestoreDownloadJob($media->id))->handle();
+        startedRestore($media->id)->handle();
 
         expect($calls->getArrayCopy())->toBe(['https://imgur.com/Ab3dE7g', 'within the deadline'])
             ->and(app(Deadline::class)->passed())->toBeFalse()

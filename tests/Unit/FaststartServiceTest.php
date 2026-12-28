@@ -1,6 +1,8 @@
 <?php
 
 use App\Services\FaststartService;
+use Illuminate\Support\Facades\File;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 function writeBoxes(string $path, array $boxes): void
@@ -69,4 +71,24 @@ describe('FaststartService::optimize', function () {
         array_map('unlink', glob($dir.'/*') ?: []);
         @rmdir($dir);
     })->skip(! @is_executable(trim((string) shell_exec('command -v ffmpeg'))), 'ffmpeg not available');
+
+    it('removes its unfinished file when ffmpeg runs out of time', function () {
+        $directory = storage_path('framework/testing/faststart_'.str_replace('.', '', uniqid('', true)));
+        mkdir($directory, 0755, true);
+        file_put_contents($video = $directory.'/clip.mp4', 'video');
+        $path = getenv('PATH');
+        config(['mgd.timeouts.download' => 0.5]);
+
+        try {
+            useSlowFfmpeg($directory, 60);
+
+            expect(fn () => (new FaststartService)->optimize($video))->toThrow(ProcessTimedOutException::class)
+                // It had begun to write one.
+                ->and($directory.'/pid')->toBeFile()
+                ->and(glob($directory.'/clip*'))->toBe([$video]);
+        } finally {
+            putenv("PATH={$path}");
+            File::deleteDirectory($directory);
+        }
+    });
 });

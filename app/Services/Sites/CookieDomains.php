@@ -34,6 +34,23 @@ final class CookieDomains
     }
 
     /**
+     * The main domain of a site with short-link domains, when $host is that
+     * domain, a short-link domain or a subdomain of either; else $host.
+     */
+    public static function rootOf(string $host): string
+    {
+        foreach (self::SHORT_LINK_DOMAINS as $root => $shortLinks) {
+            foreach ([$root, ...$shortLinks] as $domain) {
+                if ($host === $domain || str_ends_with($host, '.'.$domain)) {
+                    return $root;
+                }
+            }
+        }
+
+        return $host;
+    }
+
+    /**
      * $root's short-link domains.
      *
      * @return list<string>

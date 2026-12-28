@@ -9,11 +9,19 @@ use App\Models\Site;
  */
 class SiteResolver
 {
-    /**
-     * The site with a domain equal to the URL's host or a parent of it;
-     * when several match, the one with the longest (most specific) domain.
-     */
     public function forUrl(string $url): ?Site
+    {
+        return $this->match($url, Site::query()->orderBy('id')->get());
+    }
+
+    /**
+     * The site among $sites with a domain equal to the URL's host or a parent
+     * of it; when several match, the one with the longest (most specific)
+     * domain.
+     *
+     * @param  iterable<Site>  $sites
+     */
+    public function match(string $url, iterable $sites): ?Site
     {
         $host = Site::normalizeDomain((string) parse_url($url, PHP_URL_HOST));
         if ($host === null) {
@@ -23,7 +31,7 @@ class SiteResolver
         $best = null;
         $bestLength = 0;
 
-        foreach (Site::query()->orderBy('id')->get() as $site) {
+        foreach ($sites as $site) {
             foreach ($site->domains as $domain) {
                 $matches = $host === $domain || str_ends_with($host, '.'.$domain);
                 if ($matches && strlen($domain) > $bestLength) {

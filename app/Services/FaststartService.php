@@ -2,8 +2,12 @@
 
 namespace App\Services;
 
+use App\Support\DownloadCancelledException;
+use App\Support\StoppableProcess;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
+use Throwable;
 
 /**
  * Rewrites mp4/mov files so the `moov` atom (the index) sits at the front of the
@@ -24,6 +28,9 @@ class FaststartService
      * are already faststarted.
      *
      * @return bool true if the file was remuxed, false if skipped or failed
+     *
+     * @throws DownloadCancelledException when it works for a download that was cancelled
+     * @throws ProcessTimedOutException
      */
     public function optimize(string $absolutePath): bool
     {
@@ -43,7 +50,14 @@ class FaststartService
             $tempPath,
         ]);
         $process->setTimeout(config('mgd.timeouts.download', 600));
-        $process->run();
+
+        try {
+            StoppableProcess::run($process);
+        } catch (Throwable $e) {
+            @unlink($tempPath);
+
+            throw $e;
+        }
 
         if (! $process->isSuccessful() || ! is_file($tempPath) || filesize($tempPath) === 0) {
             @unlink($tempPath);

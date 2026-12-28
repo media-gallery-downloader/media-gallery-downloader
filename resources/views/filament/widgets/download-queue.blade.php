@@ -45,9 +45,7 @@ $hasCompleted = ($data['stats']['completed'] ?? 0) > 0;
             @foreach($data['items'] as $item)
             <div class="flex items-center justify-between p-3 rounded-lg bg-gray-50 dark:bg-gray-800">
                 <div class="flex-1 min-w-0">
-                    <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
-                        {{ $item['url'] }}
-                    </div>
+                    <div class="text-sm font-medium text-gray-900 dark:text-white truncate" title="{{ $item['url'] }}">{{ \App\Support\ShortUrl::from($item['url']) }}</div>
                     <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                         <span>Method: {{ $item['method'] ?? 'auto' }}</span>
                         @if(!empty($item['album_progress']))
@@ -70,9 +68,19 @@ $hasCompleted = ($data['stats']['completed'] ?? 0) > 0;
                         Queued
                     </span>
                     @break
+                    @case('starting')
+                    <span class="px-2 py-1 text-xs rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900 dark:text-primary-300">
+                        Starting
+                    </span>
+                    @break
                     @case('downloading')
                     <span class="px-2 py-1 text-xs rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900 dark:text-primary-300 animate-pulse">
                         Downloading...
+                    </span>
+                    @break
+                    @case('cancelling')
+                    <span class="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                        Cancelling
                     </span>
                     @break
                     @case('completed')

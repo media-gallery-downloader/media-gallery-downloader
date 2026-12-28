@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\Line\SiteLimits;
 use Illuminate\Support\Str;
 
 return [
@@ -199,7 +200,7 @@ return [
     'defaults' => [
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['default', 'downloads', 'uploads', 'imports', 'thumbnails'],
+            'queue' => ['default', 'uploads', 'imports', 'thumbnails'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,
@@ -214,12 +215,32 @@ return [
             'timeout' => 7260,
             'nice' => 0,
         ],
+
+        // The download line decides how many downloads run (see DownloadLine),
+        // and hands over no more than that. So there is a worker for each one
+        // here, started when it is needed, that no other job can take.
+        'supervisor-downloads' => [
+            'connection' => 'redis',
+            'queue' => ['downloads'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'minProcesses' => 1,
+            'maxProcesses' => SiteLimits::MAX_SIMULTANEOUS,
+            'balanceMaxShift' => 2,
+            'balanceCooldown' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 7260, // see above
+            'nice' => 0,
+        ],
     ],
 
     'environments' => [
         'production' => [
             'supervisor-1' => [
-                'maxProcesses' => 10,
+                'maxProcesses' => 9,
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],

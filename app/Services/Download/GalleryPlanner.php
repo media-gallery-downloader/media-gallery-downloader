@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\Log;
  * A post's links to other posts (a Reddit post linking an Imgur album) are
  * listed one by one with their own site's settings, and their media counted
  * as the post's. A linked post gallery-dl can't read leaves the rest
- * standing; it fails the download only when it was all the post had.
+ * standing; it fails the download only when it was all the post had. One
+ * that asks to slow down (see Throttling) is the last one listed.
  *
  * A gallery-dl failure on a site it supports is the download's failure; it
  * does not fall back to yt-dlp.
@@ -70,6 +71,12 @@ class GalleryPlanner
         }
 
         if (count($items) === 1) {
+            // Listing stopped at a throttled link, so the post may hold more:
+            // fail, to be listed again once the site's pause is over.
+            if ($post->failedLinks !== [] && Throttling::detected($post->failedLinks[0])) {
+                throw new GalleryDlException($post->failedLinks[0]);
+            }
+
             // A single image or video isn't retried for what it lacks.
             if ($post->failedLinks !== []) {
                 Log::warning('A post the download links to could not be read', ['url' => $url, 'failed' => $post->failedLinks]);
@@ -101,7 +108,8 @@ class GalleryPlanner
      * $post with the media of the posts it links to, up to GalleryDl's
      * LINK_LIMIT of them, each listed with its own site's settings. A link
      * gallery-dl doesn't support, or one to a collection, is left out (and
-     * logged); one it can't read is named in the post's failedLinks.
+     * logged); one it can't read is named in the post's failedLinks. Once one
+     * is throttled, no more are listed, and it is named first.
      */
     private function withLinkedPosts(GalleryDlPost $post, string $url, DownloadOptions $options, string $workingDirectory): GalleryDlPost
     {
@@ -132,7 +140,17 @@ class GalleryPlanner
 
                 continue;
             } catch (GalleryDlException $e) {
-                $failed[] = "Linked post {$link} could not be read: ".$e->getMessage();
+                $reason = "Linked post {$link} could not be read: ".$e->getMessage();
+
+                if (Throttling::detected($e->getMessage())) {
+                    // First: it is the download's error when the post has
+                    // nothing else.
+                    array_unshift($failed, $reason);
+
+                    break;
+                }
+
+                $failed[] = $reason;
 
                 continue;
             }

@@ -6,6 +6,7 @@ use App\Jobs\ExtractCaptionsJob;
 use App\Models\FailedDownload;
 use App\Models\Media;
 use App\Services\DownloadService;
+use App\Services\Line\DownloadLine;
 use App\Services\ThumbnailService;
 use App\Services\UpdaterService;
 use Illuminate\Support\Facades\Cache;
@@ -124,14 +125,19 @@ class MediaMaintenanceService extends BaseMaintenanceService
     }
 
     /**
-     * Retry failed downloads
+     * Retry failed downloads. One that is already in line stays as it is.
      */
     public function retryFailedDownloads(): int
     {
         $retriedCount = 0;
         $downloadService = app(DownloadService::class);
 
-        $pendingRetries = FailedDownload::pendingRetry()->take(10)->get();
+        $line = app(DownloadLine::class);
+
+        // Lazy, so each is looked up only after those before it are in line.
+        $pendingRetries = FailedDownload::pendingRetry()->get()->lazy()
+            ->reject(fn (FailedDownload $failed): bool => $line->has($failed->url))
+            ->take(10);
 
         foreach ($pendingRetries as $failed) {
             $failed->markRetrying();
@@ -140,7 +146,7 @@ class MediaMaintenanceService extends BaseMaintenanceService
                 // Only QUEUES the job — the job's outcome resolves or re-fails
                 // the row (with backoff). Resolving here on dispatch made every
                 // failure spawn a fresh row that retried immediately, forever.
-                $downloadService->retryFailed($failed);
+                $downloadService->retryFailed($failed, automatic: true);
                 $retriedCount++;
             } catch (\Exception $e) {
                 $failed->markFailed($e->getMessage());

@@ -294,7 +294,10 @@ live data, so they stay on throwaway data and clean up after themselves
 (through `docker compose exec`):
 
 - `app_test.ts` downloads a short YouTube video and deletes it again, leaving
-  alone any copy that was already in the library.
+  alone any copy that was already in the library. It does so in both browsers,
+  so the second download first waits its turn (see
+  [Download Limits](CONFIGURATION.md#download-limits)): up to 100 seconds at the
+  default limits, which the test allows for.
 - `backup_restore_test.ts` creates a database backup and deletes it again. What
   it restores is a copy of that backup with the media table emptied, so nothing
   is imported.
@@ -308,6 +311,172 @@ live data, so they stay on throwaway data and clean up after themselves
 - `tests/Unit/` - Pest unit tests for services and models
 - `tests/Feature/` - Pest feature tests for Filament pages
 - `tests/e2e/` - Deno acceptance tests for browser interactions
+
+## Download Line
+
+Downloads wait in a line of mgd's own (`app/Services/Line/`), not in the job
+queue. `DownloadLine` keeps each one as a row of `queue_items` and hands it to a
+worker only when its site has room. For what a user sees of it, see
+[Download Limits](CONFIGURATION.md#download-limits).
+
+`LaneResolver` finds the lane a URL waits in: `site:<id>` when a site in the
+settings covers it, else `host:<name>`. `SiteLimits` holds a lane's limits.
+Within a lane, rows go by `priority` (lower first), then by age.
+`download_max_running` caps what runs in all lanes together; the lanes' next rows
+share it in the same order. Horizon has a supervisor of its own for these jobs,
+with a worker for each download that setting can allow.
+
+`DownloadLine::start()` hands over every download that is due. It is called
+whenever that may have changed: after links were added, when a download ends or
+is cancelled, on Resume, by `StartDownloadsJob` (queued for the moment a wait or
+pause ends), and by the scheduler every minute, which catches whatever the
+others missed.
+
+Code that adds links calls `add()` for each and then `start()` once. The `add()`
+calls may be in a database transaction, but call `start()` only after it is
+committed: a worker could otherwise get a job whose row it can't see yet.
+
+A pasted list or a playlist is a group: `addGroup()` creates a `download_groups`
+row, and the rows of its downloads point to it. The group only counts what left
+the line (`done`, `skipped`). A failed row of a group stays until it is retried
+in place (`retryInGroup()`) or dismissed, and `endedGroups()` hands out each
+group's summary once. A row's `tags` go to whatever it saves.
+
+`PastedLinks` checks what was pasted, and `LinkKey` decides when two links are
+the same. A playlist is recognised by the download job: yt-dlp's metadata run
+lists it flat, `YtDlpPlaylist` reads that, and the job puts the videos in line.
+
+### Statuses
+
+| Status | Meaning | Set by |
+| --- | --- | --- |
+| `queued` | Waits in line | `add()`; `finish()` when the site refused it; `recover()` and `recoverStale()`; `start()` when the job queue can't be reached |
+| `starting` | Handed to a worker that hasn't begun | `start()` |
+| `downloading` | Its job is at work | `claim()`, which the job calls first |
+| `cancelling` | Cancelled, but its job is still at work | `cancel()` and `cancelAll()` |
+| `failed`, `skipped` | Over, kept for its message only | `finish()`; for `failed` also `recover()` and `recoverStale()` |
+
+A lane has as many slots as it may run downloads at once. A download that is
+`starting`, `downloading` or `cancelling` takes up one of them.
+
+A download that worked or was cancelled has no row any more, nor has a restore,
+however it ended. The nav icon shows the message of a `failed` or `skipped` one
+and removes the row with `dismiss()`.
+
+### Run Token
+
+`start()` gives every run a new random `run_token`, and the job carries it.
+`claim()`, `progress()`, `finish()` and `isCancelled()` only act on a row that
+still has that token. When the line gives up on a job, it starts the download
+again with a new token. The old job then changes nothing, and stops if it is
+still at work.
+
+A job that is run again, as with Horizon's retry button, has the same token.
+`claim()` refuses it, because the row is no longer `starting`.
+
+The token doesn't protect a download that outlives the queue's `retry_after`.
+The queue then hands its job out a second time, and since the job may be tried
+only once, Laravel calls `failed()` instead of running it. That ends the row, and
+with it the download still at work. So `retry_after` has to stay above every job
+timeout, which `QueueTimeoutsTest` checks.
+
+### Lock
+
+Whatever decides over the line (`start()`, `finish()`, `cancel()`,
+`cancelAll()`, `resume()`, `recover()`, `recoverStale()`) runs in a transaction
+while it holds one lock. The lock is in the `database` cache store, so that a
+download that ended is recorded even while Valkey is down. `claim()` and
+`progress()` are single conditional updates and need no lock.
+
+Jobs are dispatched after the lock is released. On the `sync` queue, which the
+tests use, a dispatched job runs right there and takes the same lock. On any
+other queue a worker could look for the row before the transaction is committed.
+
+### Waits and Pauses
+
+`lane_states` has a row for each lane a download has ended in. `finish()` adds the
+time the wait ends to its `cooldowns`. A lane has a free slot while its running
+downloads and its unfinished waits together are fewer than its limit.
+
+`Throttling::detected()` recognises from an error message that a site refused a
+download for asking too often. The job then reports `Outcome::Throttled`:
+`finish()` also sets the lane's `paused_until` and puts the row back in line, or
+ends it as failed the third time (`MAX_PAUSES`). It returns the outcome it
+applied, which isn't always the one reported: a cancelled download always ends
+as `Cancelled`.
+
+gallery-dl would wait for a rate limit to end, often for longer than its run may
+take. So `GalleryDl::run()` reads its log messages as they come. It stops the
+program as soon as one says that it waits for a rate limit or a 429, or that a
+file got a 429 again and has one more try at most. The run then fails with an
+error that `Throttling` recognises, whatever gallery-dl has listed until then:
+its extractors often leave out what they were refused, and report nothing.
+
+A file's last try has no wait after it, so gallery-dl could ask for the next file
+before it is stopped. That is why `retries` in `resources/gallery-dl/config.json`
+is one more than the five tries a refused file gets: the run ends in the wait
+before the sixth.
+
+If an update changes those log messages, a refused run goes on. When it reaches
+its time limit, the error quotes what gallery-dl last reported, which `Throttling`
+usually recognises too. But a listing that ends earlier can then lack items.
+
+### Recovery
+
+`.docker/start.sh` runs `php artisan downloads:recover` before any worker
+starts. It puts the downloads that ran when the container stopped back in line,
+in their old place, and drops those that were being cancelled.
+
+The scheduler does the same every minute (`recoverStale()`) for downloads that
+show no sign of life: after 30 minutes for one at work, whose `isCancelled()`
+calls keep the row's `updated_at` fresh, and after 3 hours for one no worker has
+begun. The latter has to be longer than the queue's `retry_after`.
+
+Both count the interruptions of a download that was at work, in `interrupted` in
+the row's `meta`. The third time (`MAX_INTERRUPTIONS`) they end it as failed, as
+its job would have: they record it for a retry, or only log it when it is a
+restore, and its site waits as after any other download. Otherwise a download
+that kills its worker would start again for ever and hold up its site.
+
+### Cancelling
+
+`cancel()` only marks the row of a running download. Its job holds a
+`Cancellation`, bound in the container while it runs. Whatever takes long calls
+its `check()`, which asks the line every 2 seconds at most and throws a
+`DownloadCancelledException` once the download is cancelled:
+
+- `StoppableProcess`, which runs yt-dlp, gallery-dl and the faststart remux
+  (ffmpeg). It interrupts the program with SIGINT, gives it 5 seconds to stop,
+  and then kills it. The programs it started, such as yt-dlp's ffmpeg, are
+  killed too. mgd's other ffmpeg runs, such as those for thumbnails, come after
+  the file is saved and aren't stopped.
+- The direct download, about once a second.
+- `GalleryDownloader`, before each item of an album.
+- `MediaStorer` and the restore job, right before they copy a file into the
+  library. After that the file stays.
+
+### Adding Another Kind of Download Job
+
+1. Put it in line with `add()` and `start()`. `add()` has no parameter for other
+   data yet: extend it with what tells the new kind apart, as `$restoreMediaId`
+   does for restores. That goes in the row's `meta`. Name its key in
+   `LASTING_META`, or it is lost when the row goes back in line.
+2. Build the job in `DownloadLine::handOver()`, with the row's `queue_id` and
+   `run_token`. Dispatch it nowhere else.
+3. Begin `handle()` with `claim()`, and return when it says no. Bind a
+   `Deadline` and a `Cancellation` for the run, and forget both in a `finally`.
+4. Run programs through `StoppableProcess`, and call `Cancellation::check()`
+   before storing a file. Let `DownloadCancelledException` through wherever
+   other exceptions are caught.
+5. End every run with `finish()`, and go by what it returns: record a failure
+   for `Failed` only, and nothing for null, when the row isn't this run's any
+   more. A download that worked or was cancelled must not fail the job, even
+   when `finish()` throws.
+6. Call `finish()` from `failed()` too, because the queue can fail a job without
+   running it. Give the job `$tries = 1` and a `$timeout`
+   (`tests/Unit/QueueTimeoutsTest.php` checks how the time limits fit together).
+7. A failed download's row is kept for its message. If the new kind has none to
+   show, remove its row in `DownloadLine::applyOutcome()`, as for restores.
 
 ## Image Galleries
 

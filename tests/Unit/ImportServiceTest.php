@@ -1,6 +1,6 @@
 <?php
 
-use App\Services\DownloadService;
+use App\Models\QueueItem;
 use App\Services\Maintenance\ImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -52,7 +52,7 @@ describe('ImportService queue operations', function () {
     });
 
     it('is isolated from other queue types in the shared table', function () {
-        app(DownloadService::class)->addToQueue('dl-1', 'https://example.com/v.mp4', 'auto');
+        startedDownload('https://example.com/v.mp4', 'dl-1', ['status' => 'queued']);
         (new ImportService)->addToQueue('import-1', '/incoming/a.mp4', 'a.mp4');
 
         $importQueue = (new ImportService)->getQueue();
@@ -62,6 +62,6 @@ describe('ImportService queue operations', function () {
 
         // Clearing imports must not touch downloads.
         (new ImportService)->clearQueue();
-        expect(app(DownloadService::class)->getQueue())->toHaveCount(1);
+        expect(QueueItem::sole()->queue_id)->toBe('dl-1');
     });
 });

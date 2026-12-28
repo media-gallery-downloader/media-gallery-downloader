@@ -1,10 +1,16 @@
 <?php
 
+use App\Jobs\ProcessDownloadJob;
+use App\Jobs\ProcessRestoreDownloadJob;
+use App\Models\QueueItem;
 use App\Models\Site;
+use App\Services\Download\DownloadOptions;
 use App\Services\Download\YtDlpArguments;
 use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\Sites\SiteCookieCopy;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
@@ -115,6 +121,54 @@ function useTemporaryBackupsDirectory(): string
 function makeSite(string $name, array $domains, array $attributes = []): Site
 {
     return Site::create(['name' => $name, 'domains' => $domains, ...$attributes]);
+}
+
+/**
+ * A download's row in the line, with a run token when it runs.
+ *
+ * @param  array<string, mixed>  $attributes  of the row
+ */
+function queueRow(string $status, string $url = 'https://example.com/video.mp4', ?string $id = null, array $attributes = []): QueueItem
+{
+    return QueueItem::create([
+        'queue_id' => $id ?? (string) Str::uuid(),
+        'type' => 'download',
+        'url' => $url,
+        'method' => 'auto',
+        'status' => $status,
+        'run_token' => in_array($status, ['starting', 'downloading', 'cancelling'], true) ? Str::random(32) : null,
+        ...$attributes,
+    ]);
+}
+
+/**
+ * A download the line has handed to a worker: its queue row, and the job.
+ *
+ * @param  array<string, mixed>  $attributes  of the row
+ */
+function startedDownload(string $url, string $id = 'dl-1', array $attributes = []): ProcessDownloadJob
+{
+    $item = queueRow('starting', $url, $id, $attributes);
+    $options = DownloadOptions::fromArray($item->meta);
+
+    return new ProcessDownloadJob($url, $id, $options->extraArgs, $options->combineArgs, $item->run_token);
+}
+
+/** Whether the program still runs. One that ended can stay listed as a zombie. */
+function programRuns(int $pid): bool
+{
+    $status = @file_get_contents("/proc/{$pid}/status");
+
+    return $status !== false && ! preg_match('/^State:\s+[ZX]/m', $status);
+}
+
+/**
+ * The restores in line: those waiting, and those handed to a worker (with
+ * the queue faked, so none has run).
+ */
+function restoresInLine(): int
+{
+    return QueueItem::where('status', 'queued')->count() + Queue::pushed(ProcessRestoreDownloadJob::class)->count();
 }
 
 /**
@@ -240,6 +294,41 @@ function fakeGalleryDlProcesses(array $runs, ?ArrayObject $runConfigs = null): A
     ));
 
     return $commands;
+}
+
+/**
+ * Bind a GalleryDl whose runs are the PHP code $listing and, for a download,
+ * $download, run in the run's directory.
+ *
+ * @param  (Closure(): void)|null  $onStart  called right before each run
+ */
+function fakeGalleryDlRuns(string $listing, string $download = '', ?Closure $onStart = null): void
+{
+    app()->instance(GalleryDl::class, new GalleryDl(function (array $command) use ($listing, $download, $onStart): Process {
+        if ($onStart !== null) {
+            $onStart();
+        }
+
+        return new Process([PHP_BINARY, '-r', in_array('--dump-json', $command, true) ? $listing : $download]);
+    }));
+}
+
+/**
+ * Put an ffmpeg in $directory, and first in the PATH, that writes a part of
+ * its output and then takes $seconds, like one working on a large file. Its
+ * process id goes to the file "pid" beside it. Put the PATH back afterwards.
+ */
+function useSlowFfmpeg(string $directory, int $seconds): void
+{
+    file_put_contents($directory.'/ffmpeg', <<<SH
+        #!/bin/sh
+        echo $$ > {$directory}/pid
+        for output; do :; done
+        echo partial > "\$output"
+        exec sleep {$seconds}
+        SH);
+    chmod($directory.'/ffmpeg', 0755);
+    putenv("PATH={$directory}:".getenv('PATH'));
 }
 
 /**

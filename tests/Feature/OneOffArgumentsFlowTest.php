@@ -86,7 +86,7 @@ describe('one-off arguments in the download pipeline', function () {
         });
 
         // A YouTube URL: no direct-download fallback after the yt-dlp failure.
-        (new ProcessDownloadJob('https://www.youtube.com/watch?v=abc', 'dl-1', '-N 4', false))->handle();
+        startedDownload('https://www.youtube.com/watch?v=abc', attributes: ['meta' => ['extra_args' => '-N 4', 'combine_args' => false]])->handle();
 
         expect($captured['options'])->toEqual(new DownloadOptions('-N 4', false));
     });
@@ -99,7 +99,7 @@ describe('one-off arguments in the download pipeline', function () {
 
         // A loopback URL: the direct handler would refuse it at once, so no
         // network is involved either way.
-        (new ProcessDownloadJob('http://127.0.0.1:9/video.mp4', 'dl-1', '--exec ls', true))->handle();
+        startedDownload('http://127.0.0.1:9/video.mp4', attributes: ['meta' => ['extra_args' => '--exec ls', 'combine_args' => true]])->handle();
 
         $failed = FailedDownload::sole();
         expect($failed->method)->toBe('yt-dlp')
@@ -146,9 +146,7 @@ describe('one-off arguments in the download pipeline', function () {
     });
 
     it('retries a failed queue item with the options it was queued with', function () {
-        app(DownloadService::class)->downloadFromUrl('https://example.com/v', 'dl-1', new DownloadOptions('-N 4', false));
-        app(DownloadService::class)->updateStatus('dl-1', 'failed');
-        Queue::fake(); // forget the first dispatch
+        startedDownload('https://example.com/v', attributes: ['status' => 'failed', 'meta' => ['extra_args' => '-N 4', 'combine_args' => false]]);
 
         Livewire::test(DownloadQueueWidget::class)->call('retryFailed', 'dl-1');
 

@@ -6,12 +6,16 @@ use App\Models\Media;
 use App\Services\Download\CaptionFiles;
 use App\Services\Download\DownloadOptions;
 use App\Services\Download\GallerySiteSettings;
+use App\Services\Download\Throttling;
 use App\Services\Download\YtDlpDownloadHandler;
 use App\Services\FaststartService;
 use App\Services\GalleryDl\GalleryDl;
 use App\Services\GalleryDl\GalleryDlItem;
 use App\Services\GalleryDl\GalleryDlRunOptions;
+use App\Services\Line\DownloadLine;
+use App\Services\Line\Outcome;
 use App\Services\ThumbnailService;
+use App\Support\Cancellation;
 use App\Support\Deadline;
 use App\Support\MediaFilename;
 use Illuminate\Bus\Queueable;
@@ -38,46 +42,166 @@ class ProcessRestoreDownloadJob implements ShouldQueue
 
     public $tries = 1; // Single attempt, log failures
 
+    /**
+     * The download's row in the queue and which run of it this is (see
+     * DownloadLine). Declared with defaults, not promoted, so jobs queued
+     * before they existed still unserialize.
+     */
+    public string $downloadId = '';
+
+    public string $runToken = '';
+
     public function __construct(
-        public int $mediaId
-    ) {}
+        public int $mediaId,
+        string $downloadId = '',
+        string $runToken = '',
+    ) {
+        $this->downloadId = $downloadId;
+        $this->runToken = $runToken;
+    }
 
     public function handle(): void
     {
+        // Queued before the download line: no row, so nothing would start it.
+        if ($this->downloadId === '') {
+            $this->joinLine();
+
+            return;
+        }
+
+        $line = app(DownloadLine::class);
+        if (! $line->claim($this->downloadId, $this->runToken)) {
+            return;
+        }
+
         // See ProcessDownloadJob::WRAP_UP_SECONDS.
         app()->instance(Deadline::class, Deadline::in($this->timeout - ProcessDownloadJob::WRAP_UP_SECONDS));
+        app()->instance(Cancellation::class, Cancellation::for($this->downloadId, $this->runToken));
 
         try {
-            $this->restore();
+            $media = $this->mediaToRestore();
+            [$outcome, $error] = $media === null ? [Outcome::Done, null] : $this->restore($media);
         } finally {
+            app()->forgetInstance(Cancellation::class);
             app()->forgetInstance(Deadline::class);
+        }
+
+        try {
+            $applied = $line->finish($this->downloadId, $this->runToken, $outcome);
+        } catch (\Throwable $finishError) {
+            Log::error('ProcessRestoreDownloadJob: Could not record how a download ended', [
+                'mediaId' => $this->mediaId,
+                'error' => $finishError->getMessage() ?: $finishError::class,
+            ]);
+
+            // The download's own error is what failed() then goes by. Without
+            // one the restore worked or was cancelled: the job must not fail.
+            if ($error !== null) {
+                throw $error;
+            }
+
+            return;
+        }
+
+        if ($applied === Outcome::Cancelled) {
+            Log::info('ProcessRestoreDownloadJob: Download cancelled', ['mediaId' => $this->mediaId]);
+        } elseif ($applied === Outcome::Failed && $outcome === Outcome::Throttled) {
+            // Throttled a last time, the restore has failed after all.
+            $this->logFailed($error, $media?->source);
         }
     }
 
-    private function restore(): void
+    /**
+     * Handle a job failure (e.g., timeout). Like any restore's, it only goes
+     * to the log.
+     */
+    public function failed(?\Throwable $exception): void
+    {
+        $applied = app(DownloadLine::class)->finish($this->downloadId, $this->runToken, $this->outcomeOf($exception));
+
+        if ($applied === Outcome::Throttled) {
+            $this->logThrottled($exception, $this->source());
+        } elseif ($applied === Outcome::Failed) {
+            $this->logFailed($exception, $this->source());
+        }
+    }
+
+    /** For the log, which matters more than this: null when it can't be read. */
+    private function source(): ?string
+    {
+        return rescue(fn () => Media::find($this->mediaId)?->source, report: false);
+    }
+
+    private function outcomeOf(?\Throwable $error): Outcome
+    {
+        return $error !== null && Throttling::detected($error->getMessage()) ? Outcome::Throttled : Outcome::Failed;
+    }
+
+    private function logThrottled(?\Throwable $error, ?string $source): void
+    {
+        Log::warning('ProcessRestoreDownloadJob: The site asked to slow down', [
+            'mediaId' => $this->mediaId,
+            'url' => $source,
+            'error' => $error?->getMessage(),
+        ]);
+    }
+
+    private function logFailed(?\Throwable $error, ?string $source): void
+    {
+        Log::error('ProcessRestoreDownloadJob: Download failed', [
+            'mediaId' => $this->mediaId,
+            'source' => $source,
+            'error' => $error?->getMessage(),
+        ]);
+    }
+
+    private function joinLine(): void
+    {
+        $media = $this->mediaToRestore();
+        if ($media === null) {
+            return;
+        }
+
+        $line = app(DownloadLine::class);
+        $line->add(uniqid('restore_', true), (string) $media->source, DownloadOptions::none(), DownloadLine::PRIORITY_BACKGROUND, $media->id);
+        $line->start();
+    }
+
+    /**
+     * The record whose file has to be fetched; null when there is nothing to do.
+     */
+    private function mediaToRestore(): ?Media
     {
         $media = Media::find($this->mediaId);
 
         if (! $media) {
             Log::warning('ProcessRestoreDownloadJob: Media record not found', ['mediaId' => $this->mediaId]);
 
-            return;
+            return null;
         }
 
         // Skip if file already exists
         if ($media->path && Storage::disk('public')->exists($media->path)) {
             Log::info('ProcessRestoreDownloadJob: File already exists', ['mediaId' => $this->mediaId]);
 
-            return;
+            return null;
         }
 
         // Skip if no source URL
         if (empty($media->source)) {
             Log::warning('ProcessRestoreDownloadJob: No source URL', ['mediaId' => $this->mediaId]);
 
-            return;
+            return null;
         }
 
+        return $media;
+    }
+
+    /**
+     * @return array{Outcome, ?\Exception} how it ended, and the error if it failed
+     */
+    private function restore(Media $media): array
+    {
         Log::info('ProcessRestoreDownloadJob: Starting download', [
             'mediaId' => $this->mediaId,
             'source' => $media->source,
@@ -120,6 +244,9 @@ class ProcessRestoreDownloadJob implements ShouldQueue
             // Web-optimise mp4/mov (moov atom to the front) for instant HTTP playback.
             app(FaststartService::class)->optimize($downloadedPath);
 
+            // From here on the file is stored, whether or not it is cancelled.
+            app(Cancellation::class)->check();
+
             // Move file to storage
             Storage::disk('public')->putFileAs('media', new File($downloadedPath), $fileName);
 
@@ -149,14 +276,24 @@ class ProcessRestoreDownloadJob implements ShouldQueue
                 'mediaId' => $this->mediaId,
                 'path' => $path,
             ]);
-        } catch (\Exception $e) {
-            Log::error('ProcessRestoreDownloadJob: Download failed', [
-                'mediaId' => $this->mediaId,
-                'source' => $media->source,
-                'error' => $e->getMessage(),
-            ]);
 
-            // Don't retry - the restore service will show failed downloads
+            return [Outcome::Done, null];
+        } catch (\Exception $e) {
+            // Whatever a cancelled download ends with is no failure.
+            if (app(Cancellation::class)->requested()) {
+                return [Outcome::Cancelled, null];
+            }
+
+            $outcome = $this->outcomeOf($e);
+
+            if ($outcome === Outcome::Throttled) {
+                $this->logThrottled($e, $media->source);
+            } else {
+                // Don't retry - the restore service will show failed downloads
+                $this->logFailed($e, $media->source);
+            }
+
+            return [$outcome, $e];
         } finally {
             if ($tempDirectory !== null) {
                 FileFacade::deleteDirectory($tempDirectory);

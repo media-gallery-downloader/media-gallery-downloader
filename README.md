@@ -9,14 +9,16 @@ A web application built with Laravel and FrankenPHP for downloading and managing
 - **Multi-source Media Downloading**: Download content from various online platforms
 - **Image Galleries**: Imgur albums, Reddit galleries and other posts [gallery-dl](https://codeberg.org/mikf/gallery-dl) supports are saved as albums you step through; single images are saved as images (see [Galleries and Images](docs/CONFIGURATION.md#galleries-and-images))
 - **Direct File Upload**: Upload videos, or archives of them, to the gallery
-- **Gallery Management**: Organize downloaded media in a gallery interface
+- **Gallery Management**: Organize downloaded media in a gallery interface, with tags to filter by; your favorite tags stay in view (see [Editing Media & Tags](docs/CONFIGURATION.md#editing-media--tags))
 - **Captions**: Downloaded videos keep their captions in the languages you choose, the uploader's or the site's, embedded and as WebVTT files beside them; the captions embedded in older videos can be copied out too (see [Captions](docs/CONFIGURATION.md#captions))
 - **Readable Filenames**: Files are stored as `<title>-<timestamp>.<ext>` (see [Media Filenames](docs/CONFIGURATION.md#media-filenames))
 - **High Performance**: Built on FrankenPHP for optimal performance
 - **Secure**: Rootless containerized deployment with proper security headers
 - **Responsive Design**: Works seamlessly on desktop and mobile devices
 - **Background Processing**: Queue-based processing for downloads and uploads
-- **Resilient Downloads**: Failed downloads retry automatically with exponential backoff (up to 5 attempts); the Logs page tracks outstanding failures
+- **Lists and Playlists**: Paste a list of links, one per line, or a playlist, and each video is downloaded in turn; links you already have are skipped, and a playlist's videos are tagged with its name (see [Lists and Playlists](docs/CONFIGURATION.md#lists-and-playlists))
+- **Download Limits**: Different sites download side by side, up to four downloads in all, and each site gets one at a time with a random wait in between; mgd pauses a site that gets too many requests, and any download can be cancelled. All limits can be changed, also for a single site (see [Download Limits](docs/CONFIGURATION.md#download-limits))
+- **Resilient Downloads**: Failed downloads retry automatically with exponential backoff; the Logs page tracks outstanding failures
 - **Per-site Cookies & Arguments**: Give each site its own login cookies and yt-dlp arguments, and add one-off arguments to a single download (see [Sites](docs/CONFIGURATION.md#sites-cookies-and-per-site-arguments))
 - **SQLite Database**: Lightweight, file-based database for easy deployment
 
@@ -139,7 +141,7 @@ To report a vulnerability, see the [security policy](SECURITY.md).
 
 - **[Deployment](docs/DEPLOYMENT.md)** — production setup, environment variables, reverse proxy, updating.
 - **[Backup & Restore](docs/BACKUP.md)** — creating and downloading backups, restoring, migrating to a new server.
-- **[Configuration](docs/CONFIGURATION.md)** — editing media & tags, sites (per-site cookies and arguments), yt-dlp options (global, per-site and per-download), galleries & images, failed downloads & retries, filenames, playback & hardware re-encoding.
+- **[Configuration](docs/CONFIGURATION.md)** — editing media & tags, sites (per-site cookies and arguments), download limits, yt-dlp options (global, per-site and per-download), galleries & images, failed downloads & retries, filenames, playback & hardware re-encoding.
 - **[Bulk Import](docs/BULK_IMPORT.md)** — importing large numbers of files from a directory.
 - **[Development](docs/DEVELOPMENT.md)** — architecture, local development, frontend build, linting, testing.
 

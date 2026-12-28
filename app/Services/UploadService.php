@@ -86,6 +86,14 @@ class UploadService
             ->all();
     }
 
+    /**
+     * @return list<string>
+     */
+    public function processingIds(): array
+    {
+        return QueueItem::where('type', 'upload')->where('status', 'processing')->pluck('queue_id')->all();
+    }
+
     public function addToQueue(string $id, string $filename, string $mimeType): void
     {
         QueueItem::updateOrCreate(

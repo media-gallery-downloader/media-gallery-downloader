@@ -3,81 +3,111 @@
 namespace App\Livewire;
 
 use App\Filament\Pages\Home;
-use App\Services\DownloadService;
+use App\Services\Line\DownloadLine;
 use App\Services\UploadService;
+use App\Support\GalleryListing;
 use Filament\Notifications\Notification;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
+/**
+ * On every page, and polls: it never reads the links that wait, as there can
+ * be thousands.
+ */
 class QueueNavIcon extends Component
 {
-    public bool $wasActive = false;
+    /**
+     * The downloads and uploads that ran at the last poll.
+     *
+     * @var list<string>
+     */
+    #[Locked]
+    public array $running = [];
 
-    public function mount()
-    {
-        $downloadService = app(DownloadService::class);
-        $downloadQueue = $downloadService->getQueue();
-        $uploadQueue = app(UploadService::class)->getQueue();
-
-        $this->wasActive = collect($downloadQueue)->contains('status', 'downloading')
-            || collect($uploadQueue)->contains('status', 'processing');
-    }
+    /**
+     * The gallery's newest entries at the last poll; null before the first.
+     *
+     * @var array{media: int, album: int}|null
+     */
+    #[Locked]
+    public ?array $newest = null;
 
     public function render()
     {
-        $downloadService = app(DownloadService::class);
-        $downloadQueue = $downloadService->getQueue();
-
-        // Check for failed and skipped downloads and notify
-        foreach ($downloadQueue as $item) {
-            if (($item['status'] ?? '') === 'failed') {
+        // Check for failed and skipped downloads and notify. Filament shows
+        // titles and bodies as HTML, and sites have a say in these.
+        foreach (app(DownloadLine::class)->ended() as $item) {
+            if ($item['status'] === 'failed') {
                 Notification::make()
                     ->title('Download failed')
-                    ->body($item['error'] ?? 'Unknown error')
+                    ->body(e($item['error'] ?? 'Unknown error'))
                     ->danger()
                     ->send();
-
-                $downloadService->removeFromQueue($item['id']);
-            }
-
-            // A gallery that was already downloaded in full: nothing failed,
-            // but the user should know why no new tile appeared.
-            if (($item['status'] ?? '') === 'skipped') {
+            } else {
+                // A gallery that was already downloaded in full: nothing failed,
+                // but the user should know why no new tile appeared.
                 Notification::make()
                     ->title('Already downloaded')
-                    ->body($item['error'] ?? null)
+                    ->body(e($item['error']))
                     ->info()
                     ->send();
-
-                $downloadService->removeFromQueue($item['id']);
             }
+
+            app(DownloadLine::class)->dismiss($item['id']);
         }
 
-        // Re-fetch queue to get updated state
-        $downloadQueue = $downloadService->getQueue();
-        $uploadQueue = app(UploadService::class)->getQueue();
+        foreach (app(DownloadLine::class)->endedGroups() as $group) {
+            $this->report($group);
+        }
 
-        $hasActive = collect($downloadQueue)->contains('status', 'downloading')
-            || collect($uploadQueue)->contains('status', 'processing');
+        $running = [
+            ...app(DownloadLine::class)->runningIds(),
+            ...app(UploadService::class)->processingIds(),
+        ];
 
-        // If we were active and now we are not, it means a job finished
-        if ($this->wasActive && ! $hasActive) {
+        $newest = GalleryListing::newest();
+
+        // What ended may have changed the gallery. A quick download starts and
+        // ends between two polls: only its new entry shows that it ran.
+        if (array_diff($this->running, $running) !== [] || $this->hasNewer($newest)) {
             $this->dispatch('refresh-gallery');
             $this->dispatch('refresh-gallery')->to(Home::class);
         }
 
-        $this->wasActive = $hasActive;
+        $this->running = $running;
+        $this->newest = $newest;
 
         return view('livewire.queue-nav-icon', [
-            'hasActive' => $hasActive,
+            'hasActive' => $running !== [],
         ]);
     }
 
-    public function checkQueue()
+    /**
+     * One message for a whole list or playlist.
+     *
+     * @param  array{name: string, done: int, skipped: int, failed: int}  $group
+     */
+    private function report(array $group): void
     {
-        $downloadService = app(DownloadService::class);
-        $downloadQueue = $downloadService->getQueue();
-        $uploadQueue = app(UploadService::class)->getQueue();
+        $counts = array_filter([
+            $group['done'] > 0 ? "{$group['done']} downloaded" : null,
+            $group['skipped'] > 0 ? "{$group['skipped']} already in your library" : null,
+            $group['failed'] > 0 ? "{$group['failed']} failed" : null,
+        ]);
 
-        return collect($downloadQueue)->merge($uploadQueue);
+        Notification::make()
+            ->title(e("{$group['name']} finished"))
+            ->body(implode(', ', $counts).($group['failed'] > 0 ? '. The Queue page lists what failed.' : ''))
+            ->status($group['failed'] > 0 ? 'warning' : 'success')
+            ->send();
+    }
+
+    /**
+     * @param  array{media: int, album: int}  $newest
+     */
+    private function hasNewer(array $newest): bool
+    {
+        return $this->newest !== null
+            && ($newest['media'] > $this->newest['media'] || $newest['album'] > $this->newest['album']);
     }
 }

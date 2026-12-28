@@ -1,14 +1,15 @@
 # Configuration
 
 Configuring a running instance: editing media, tags, sites (cookies and
-per-site arguments), yt-dlp behaviour, galleries and images, filenames, and
-playback/re-encoding. See also
+per-site arguments), download limits, yt-dlp behaviour, galleries and images,
+filenames, and playback/re-encoding. See also
 [Bulk Import](BULK_IMPORT.md); for install and deployment see
 [Deployment](DEPLOYMENT.md).
 
 ## Editing Media & Tags
 
-Each gallery thumbnail has an info (ⓘ) button that opens an **edit** modal:
+Each gallery thumbnail, and the video player, has an info (ⓘ) button that opens an
+**edit** modal. The menu beside it downloads or deletes the item.
 
 - **Title** — the media's display name. Editing it does **not** rename the file
   on disk or change its URL (that stays `<title>-<timestamp>.<ext>` from when it
@@ -18,21 +19,32 @@ Each gallery thumbnail has an info (ⓘ) button that opens an **edit** modal:
 - **Tags** — type to search existing tags or add a new one; recently-used tags
   are suggested. An item can carry any number of tags.
 
-**Filtering by tag:** a tag bar above the gallery lists every tag in use. Click
+**Filtering by tag:** a tag bar above the gallery lists your favorite tags.
+**Show all tags** opens the others, and **Show fewer** closes them again; your
+browser remembers which. Tags on no media and no album are left out. Click
 tags to filter the grid to items that have **all** of the selected tags; click
 again (or **Clear**) to remove them. The tag filter is preserved as you sort,
-search, and page, and is reflected in the URL so it can be bookmarked.
+search, and page, and is reflected in the URL so it can be bookmarked. A tag
+you filter by always shows.
+
+**Favorite tags:** open **Show all tags** and click the star on a tag to make
+it a favorite, or to stop it being one. Favorites are the same for everyone
+who uses this installation. A new tag is not a favorite until you star it.
+Tags from before favorites existed start as favorites.
 
 ## Sites (Cookies and Per-Site Arguments)
 
-Some sites only hand over media to a logged-in session, and some need special
-yt-dlp arguments. **Settings → Sites** keeps both per site. Each site has:
+Some sites only hand over media to a logged-in session, some need special
+yt-dlp arguments, and some block whoever downloads too fast.
+**Settings → Sites** has the settings for that, per site. Each site has:
 
 - **Domains**: a download uses the site whose domain matches its URL.
   Subdomains are included (`reddit.com` also covers `old.reddit.com`), so a
   leading `www.` is dropped. Add a site's short-link domains too, such as
   `youtu.be` for YouTube or `redd.it` for Reddit. The most specific domain wins
   when two sites match, and a domain can belong to one site only.
+- **Simultaneous downloads** and **Wait time**: how fast mgd downloads from the
+  site (see [Download Limits](#download-limits)).
 - **Cookies**: sent to yt-dlp only for that site's downloads. There is no
   shared cookies file, so a URL that no site covers gets no cookies.
 - **Extra yt-dlp arguments**: added to the global arguments or, with **Combine
@@ -94,6 +106,129 @@ don't need, delete them together as described above.
 `YTDLP_COOKIES_FROM_BROWSER` is no longer supported: it only worked with a
 browser on the same machine as yt-dlp.
 
+## Lists and Playlists
+
+The field on the Home page takes one link, or a list with one link per line, as
+browser extensions copy the open tabs. Enter starts what the field holds, and
+Shift+Enter adds a line.
+
+What you paste is checked first. Links that repeat, are already in your library
+or already in the queue are skipped, and lines that are no links are named and
+left out. YouTube links are compared by video and Reddit links by post, so
+different addresses of the same one count as one. An album that lacks items
+isn't skipped: downloading it again fetches them. For a single link you already
+have, the button says **Download again**.
+
+A list is one entry on the **Queue** page, with its own **Cancel**. Its links
+wait behind the ones you add one by one. A download that fails stays listed
+there with a **Retry** button, and one message tells you when the whole list is
+done.
+
+A **playlist** becomes such a group, too. Each video is downloaded by itself and
+tagged with the playlist's name; videos you already have only get the tag. This
+also works for other sites whose pages yt-dlp reads as a playlist, which can
+include a user's page. A video opened from a YouTube playlist
+(`watch?v=…&list=…`) stays a single video, and YouTube channels are refused.
+Private and deleted videos are left out.
+
+## Download Limits
+
+Many sites block whoever downloads too much at once. So mgd downloads one link
+at a time from each site, and after each one waits a random 10 to 100 seconds
+before it starts the next. Links from other sites don't wait for that: they
+download alongside, up to 4 downloads in all.
+
+The **Queue** page lists each busy site with the number of downloads running
+and waiting, and how long until the next one starts. A site's oldest link goes
+first, but the links you start one by one, retries included, go before lists and
+playlists, and those go before automatic retries and the files a
+[restored backup](BACKUP.md#restoring-from-backup) downloads again.
+
+An album counts as one download: the requests for its items follow each other
+without these waits. Two mgd installations don't know of each other's
+downloads, so a site sees the sum of both.
+
+### Changing the Limits
+
+The defaults are at the top of **Settings → Sites**, with a **Save** button of
+their own:
+
+- **Simultaneous downloads (all sites together)**: 1 to 10, normally 4. Links from
+  different sites download side by side up to this number.
+- **Default simultaneous downloads (per site)**: 1 to 10. A finished download
+  still counts towards this number until its wait is over.
+- **Default wait time**: the shortest and the longest wait, each from 0 to 3600
+  seconds. The same number twice gives a fixed wait, and 0 twice none.
+
+To give one site other limits, edit it in the list below the defaults and fill
+in its **Simultaneous downloads** or **Wait time**. An empty field uses the
+default, also when that changes later. The two wait times belong together: enter
+both, or leave both empty.
+
+Waiting links follow a change within a minute. A wait that has already begun
+keeps its length.
+
+A download shows **Starting** until its worker is ready, usually for a few
+seconds.
+
+### What Counts as One Site
+
+- A site in **Settings → Sites** is one site, with all its domains and their
+  subdomains.
+- Any other link counts for its host name, without a leading `www.`. So
+  `example.com` and `www.example.com` are one site, but `m.example.com` is
+  another. YouTube and Reddit are the exception: their subdomains and short
+  links count as the same site.
+
+To have several addresses share one limit, add them as the domains of one site.
+A download counts only for the site of its link, also when its files come from
+another one, as in a Reddit post that links an Imgur album.
+
+### Too Many Requests
+
+When a site refuses a download because it got too many requests (HTTP error
+429, or YouTube's own words for it), mgd pauses that site for 60 to 75 minutes.
+Downloads that are already running go on, but no new one starts. The Queue page
+shows until when, and **Resume** ends the pause at once.
+
+The refused link goes back to its old place in line and is tried again after the
+pause. That doesn't count as a failed attempt. When the site refuses the same
+link a third time, the download fails and isn't retried by itself: retry it from
+the Logs page. A site that refuses only a video's captions isn't paused.
+
+A single file of a gallery that is refused is first asked for again, up to five
+times over about four minutes. When it stays refused, the download makes no more
+requests: an album keeps the files it has, and gets the rest after the pause.
+
+mgd reads the whole post again on each try. So an album that needs more requests
+at once than its site allows can't be finished, by a retry from the Logs page
+either; it keeps the files it has.
+
+Adding a site in **Settings → Sites** for an address that is paused ends the
+pause.
+
+### Cancelling Downloads
+
+On the Queue page, the ✕ of a download cancels it, and **Cancel all** cancels
+every waiting and running one, after asking.
+
+- A waiting download is gone at once.
+- A running one shows **Cancelling…** until it has stopped, which takes about 10
+  seconds at most, unless a file is already being saved. The programs working on
+  it are stopped too, and what they had fetched is deleted. The site's next link
+  then starts after the usual wait.
+- A file that is already being copied to the library stays there.
+- An album keeps the items saved so far. Downloading the post again fetches the
+  missing ones.
+- On an entry that says **Failed** or **Skipped**, the ✕ only removes the
+  message. The automatic retry of a failed download goes on.
+
+A cancelled download is not a failure and isn't retried by itself. If it was a
+retry, its entry stays on the Logs page, where you can still retry it. **Cancel
+all** doesn't touch the failed downloads whose next retry isn't in line yet:
+delete those on the Logs page. A cancelled download of a restored file is
+[not tried again](BACKUP.md#how-long-downloading-again-takes) either.
+
 ## yt-dlp Configuration
 
 The application uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) to download media from various online platforms. You can customize the download behavior by passing additional command line arguments.
@@ -123,9 +258,9 @@ order (when two set the same option, the later one wins):
 
 ### One-off Arguments for a Download
 
-On the Home page, paste a URL and press Enter (or click **Start Download**).
-The gear button between the URL field and **Start Download** opens a field for
-arguments that apply only to downloads started there. With
+The gear button beside the URL field on the Home page opens a field for
+arguments that apply only to downloads started there, to every link of a list
+too. With
 **Combine with Settings arguments** checked (the default) they are added to the
 global and site arguments; unchecked, they replace them, and leaving the field
 empty then runs the download without any extra arguments. The gear stays
@@ -233,13 +368,16 @@ keys, a swipe, or the strip of thumbnails along the bottom.
 
 ### gallery-dl Settings
 
-gallery-dl runs with its own defaults plus a few per-site settings built into
-mgd:
+gallery-dl runs with its own defaults plus a few settings built into mgd:
 
 - **Reddit**: `api: rest`, `ciphers: chrome` and `tls12: false`; without them
   Reddit refuses gallery-dl's requests. Reddit also needs a logged-in session:
   add your Reddit cookies to the Reddit site in **Settings → Sites** (see
   [Sites](#sites-cookies-and-per-site-arguments)).
+- **Every site**: `retries: 5` for files, so one that fails is tried six times
+  instead of five. mgd uses the last one to stop in time at a site that
+  [gets too many requests](#too-many-requests). It also stops gallery-dl when it
+  would wait until a site's rate limit is over, and pauses the site instead.
 
 gallery-dl uses the matching site's cookies, as yt-dlp does. Of the yt-dlp
 arguments (global, per-site and one-off), these also apply to gallery-dl:
@@ -324,13 +462,34 @@ have caption files.
 
 Downloads that fail are recorded on the **Logs** page, and a red badge on its
 nav item shows how many failed downloads/uploads are outstanding (it disappears
-at zero). Failures retry automatically with exponential backoff — 10, 20, 40,
-then 80 minutes (an hourly task re-queues anything whose window has passed) —
-up to **5 attempts** in total, after which the item is marked permanently
-failed and left for manual retry from the Logs page. A later successful
-download of the same URL resolves its failure record, and each Logs section has
-a **Clear all** action. A failed download started with one-off yt-dlp
-arguments shows them, since its retries use them again.
+at zero). A failed download is retried automatically up to twice: at the
+earliest 10 minutes after it failed, and 40 minutes after the first retry
+failed. An hourly task puts the retries that are due in line, 10 at most each
+time, where they wait behind the links you started (see
+[Download Limits](#download-limits)). After **3 attempts** in total the item is
+marked permanently failed and left for manual retry from the Logs page.
+
+Some downloads are not retried automatically: a link to a
+[collection](#galleries-and-images), such as a subreddit or a user's page, one
+its site [refused three times](#too-many-requests), and one you
+[cancelled](#cancelling-downloads).
+
+The files a [restored backup](BACKUP.md#how-long-downloading-again-takes)
+downloads again are an exception: one that fails is only reported in the
+application's log, and isn't retried.
+
+A later successful download of the same URL resolves its failure record, also
+one that isn't retried any more. The badge no longer counts it then, but the
+entry stays listed until you delete it or use the section's **Clear all**. A
+failed download started with one-off yt-dlp arguments shows them, since its
+retries use them again. A file that a restored backup downloads again doesn't
+resolve an earlier failure record of its URL.
+
+Restarting or updating mgd interrupts the running downloads. They go back to
+their old place in line and start again by themselves, which doesn't count as a
+failed attempt. But when the same download is interrupted a third time, it fails
+and is retried like any other: it may be what stops its worker, for example by
+using up the memory, and would hold up its site for good.
 
 Slow hosts are given time: a single download may run for up to 100 minutes
 before it is stopped and recorded as failed.

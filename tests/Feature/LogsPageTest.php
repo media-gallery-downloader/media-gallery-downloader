@@ -3,6 +3,7 @@
 use App\Filament\Pages\Logs;
 use App\Models\FailedDownload;
 use App\Models\FailedUpload;
+use App\Models\QueueItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
@@ -207,6 +208,37 @@ describe('Logs Page - System Logs', function () {
         // Status should have changed from pending
         $updated = FailedDownload::find($failed->id);
         expect($updated->status)->toBeIn(['retrying', 'failed', 'resolved']);
+    });
+
+    it('does not put a link in line a second time', function (string $status, bool $again) {
+        Queue::fake();
+        $failed = FailedDownload::factory()->create(['url' => 'https://example.com/video.mp4', 'status' => 'failed', 'retry_count' => 5]);
+        queueRow($status, 'https://example.com/video.mp4');
+
+        Livewire::test(Logs::class)
+            ->call('retryDownload', $failed->id)
+            ->assertNotified($again ? 'Download queued for retry' : 'Already in the queue');
+
+        expect(QueueItem::count())->toBe($again ? 2 : 1)
+            ->and($failed->fresh()->only(['status', 'retry_count']))->toBe($again ? ['status' => 'retrying', 'retry_count' => 6] : ['status' => 'failed', 'retry_count' => 5]);
+    })->with([
+        'waiting' => ['queued', false],
+        'starting' => ['starting', false],
+        'running' => ['downloading', false],
+        // On its way out: it won't download the link any more.
+        'being cancelled' => ['cancelling', true],
+        'failed' => ['failed', true],
+    ]);
+
+    it('puts a link in line once when Retry is pressed twice', function () {
+        Queue::fake();
+        $failed = FailedDownload::factory()->create(['url' => 'https://example.com/video.mp4', 'status' => 'failed']);
+
+        Livewire::test(Logs::class)
+            ->call('retryDownload', $failed->id)
+            ->call('retryDownload', $failed->id);
+
+        expect(QueueItem::count())->toBe(1);
     });
 
     it('handles retry for non-existent download', function () {

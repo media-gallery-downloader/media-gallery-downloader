@@ -1,6 +1,9 @@
 <?php
 
+use App\Models\QueueItem;
 use App\Services\DownloadService;
+use App\Services\Line\DownloadLine;
+use App\Services\Line\Outcome;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -21,13 +24,11 @@ describe('DownloadService', function () {
         expect($service->validateUrl(''))->toBeFalse();
     });
 
-    it('adds items to the queue', function () {
-        $service = new DownloadService;
+    it('lists queue items in the order they were added', function () {
+        startedDownload('https://example.com/video1.mp4', 'test-id-1', ['status' => 'queued', 'method' => 'direct']);
+        startedDownload('https://example.com/video2.mp4', 'test-id-2', ['status' => 'queued', 'method' => 'yt-dlp']);
 
-        $service->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'yt-dlp');
-
-        $queue = $service->getQueue();
+        $queue = app(DownloadLine::class)->listing(10);
 
         expect($queue)->toHaveCount(2);
         expect($queue[0]['id'])->toBe('test-id-1');
@@ -37,48 +38,50 @@ describe('DownloadService', function () {
         expect($queue[1]['id'])->toBe('test-id-2');
     });
 
-    it('updates queue item status', function () {
-        $service = new DownloadService;
+    it('lists a running download with its progress', function () {
+        $job = startedDownload('https://example.com/video.mp4', 'test-id');
+        $line = app(DownloadLine::class);
 
-        $service->addToQueue('test-id', 'https://example.com/video.mp4', 'direct');
-        $service->updateStatus('test-id', 'downloading', ['progress' => 50]);
+        $line->claim('test-id', $job->runToken);
+        $line->progress('test-id', $job->runToken, ['progress' => 50]);
 
-        $queue = $service->getQueue();
-
-        expect($queue[0]['status'])->toBe('downloading');
-        expect($queue[0]['progress'])->toBe(50);
+        $queue = $line->listing(10);
+        expect($queue[0]['status'])->toBe('downloading')
+            ->and($queue[0]['progress'])->toBe(50.0)
+            ->and($queue[0]['url'])->toBe('https://example.com/video.mp4')
+            ->and($queue[0]['method'])->toBe('auto');
     });
 
-    it('removes items from the queue', function () {
-        $service = new DownloadService;
+    it('lists why a download failed', function () {
+        $job = startedDownload('https://example.com/video.mp4', 'test-id');
 
-        $service->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
+        app(DownloadLine::class)->finish('test-id', $job->runToken, Outcome::Failed, 'Network error');
 
-        $service->removeFromQueue('test-id-1');
-
-        $queue = $service->getQueue();
-
-        expect($queue)->toHaveCount(1);
-        expect($queue[0]['id'])->toBe('test-id-2');
+        $queue = app(DownloadLine::class)->listing(10);
+        expect($queue[0]['status'])->toBe('failed')
+            ->and($queue[0]['error'])->toBe('Network error');
     });
 
-    it('clears the entire queue', function () {
-        $service = new DownloadService;
+    it('changes only the matching queue item', function () {
+        $job = startedDownload('https://example.com/video1.mp4', 'id-1');
+        // The same token, so that only the id tells the rows apart.
+        startedDownload('https://example.com/video2.mp4', 'id-2', ['run_token' => $job->runToken]);
 
-        $service->addToQueue('test-id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->addToQueue('test-id-2', 'https://example.com/video2.mp4', 'direct');
+        app(DownloadLine::class)->claim('id-1', $job->runToken);
 
-        $service->clearQueue();
-
-        expect($service->getQueue())->toBeEmpty();
+        expect(QueueItem::pluck('status', 'queue_id')->all())->toBe(['id-1' => 'downloading', 'id-2' => 'starting']);
     });
 
-    it('returns empty array when queue is empty', function () {
-        $service = new DownloadService;
+    it('changes nothing for an item that does not exist', function () {
+        $job = startedDownload('https://example.com/video1.mp4', 'id-1');
 
-        expect($service->getQueue())->toBeArray();
-        expect($service->getQueue())->toBeEmpty();
+        app(DownloadLine::class)->claim('non-existent-id', $job->runToken);
+
+        expect(QueueItem::sole()->status)->toBe('starting');
+    });
+
+    it('lists nothing when the queue is empty', function () {
+        expect(app(DownloadLine::class)->listing(10))->toBe([]);
     });
 
     it('validates various valid URL formats', function () {
@@ -99,93 +102,10 @@ describe('DownloadService', function () {
         expect($service->validateUrl('data:text/plain,hello'))->toBeFalse();
     });
 
-    it('preserves queue item data when updating status', function () {
-        $service = new DownloadService;
+    it('lists when each item was added', function () {
+        startedDownload('https://example.com/video.mp4', 'test-id', ['status' => 'queued', 'method' => 'direct']);
 
-        $service->addToQueue('test-id', 'https://example.com/video.mp4', 'yt-dlp');
-        $service->updateStatus('test-id', 'downloading');
-
-        $queue = $service->getQueue();
-
-        expect($queue[0]['url'])->toBe('https://example.com/video.mp4');
-        expect($queue[0]['method'])->toBe('yt-dlp');
-        expect($queue[0]['status'])->toBe('downloading');
-    });
-
-    it('adds extra data when updating status', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('test-id', 'https://example.com/video.mp4', 'direct');
-        $service->updateStatus('test-id', 'failed', [
-            'error' => 'Network error',
-            'attempts' => 3,
-        ]);
-
-        $queue = $service->getQueue();
-
-        expect($queue[0]['status'])->toBe('failed');
-        expect($queue[0]['error'])->toBe('Network error');
-        expect($queue[0]['attempts'])->toBe(3);
-    });
-
-    it('only updates matching queue item', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->addToQueue('id-2', 'https://example.com/video2.mp4', 'direct');
-
-        $service->updateStatus('id-1', 'downloading');
-
-        $queue = $service->getQueue();
-
-        expect($queue[0]['status'])->toBe('downloading');
-        expect($queue[1]['status'])->toBe('queued');
-    });
-
-    it('does not error when updating non-existent item', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->updateStatus('non-existent-id', 'downloading');
-
-        $queue = $service->getQueue();
-
-        expect($queue[0]['status'])->toBe('queued');
-    });
-
-    it('maintains queue order after removal', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->addToQueue('id-2', 'https://example.com/video2.mp4', 'direct');
-        $service->addToQueue('id-3', 'https://example.com/video3.mp4', 'direct');
-
-        $service->removeFromQueue('id-2');
-
-        $queue = $service->getQueue();
-
-        expect($queue)->toHaveCount(2);
-        expect($queue[0]['id'])->toBe('id-1');
-        expect($queue[1]['id'])->toBe('id-3');
-    });
-
-    it('handles removal of non-existent item gracefully', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('id-1', 'https://example.com/video1.mp4', 'direct');
-        $service->removeFromQueue('non-existent-id');
-
-        $queue = $service->getQueue();
-
-        expect($queue)->toHaveCount(1);
-    });
-
-    it('adds timestamp when adding to queue', function () {
-        $service = new DownloadService;
-
-        $service->addToQueue('test-id', 'https://example.com/video.mp4', 'direct');
-
-        $queue = $service->getQueue();
+        $queue = app(DownloadLine::class)->listing(10);
 
         expect($queue[0])->toHaveKey('added_at');
         expect($queue[0]['added_at'])->not->toBeNull();

@@ -4,6 +4,7 @@ use App\Models\Album;
 use App\Models\CaptionSource;
 use App\Models\FailedDownload;
 use App\Models\Media;
+use App\Models\QueueItem;
 use App\Services\MaintenanceService;
 use App\Services\ThumbnailService;
 use App\Services\UpdaterService;
@@ -509,6 +510,31 @@ describe('MaintenanceService', function () {
             $failed = FailedDownload::first();
             expect($failed->status)->toBe('retrying')
                 ->and($failed->retry_count)->toBe(1);
+        });
+
+        it('leaves out a link that is already in line, and retries ten others', function () {
+            Queue::fake();
+            foreach (range(1, 14) as $n) {
+                FailedDownload::create(['url' => "https://example.com/{$n}", 'method' => 'yt-dlp', 'error_message' => 'boom', 'status' => 'pending', 'retry_count' => 1]);
+            }
+            queueRow('queued', 'https://example.com/1');
+            queueRow('downloading', 'https://example.com/2');
+            // Over, and on its way out: neither is downloaded any more.
+            queueRow('failed', 'https://example.com/3');
+            queueRow('cancelling', 'https://example.com/4');
+
+            expect(app(MaintenanceService::class)->retryFailedDownloads())->toBe(10)
+                ->and(FailedDownload::where('status', 'pending')->where('retry_count', 1)->orderBy('id')->pluck('url')->all())
+                ->toBe(['https://example.com/1', 'https://example.com/2', 'https://example.com/13', 'https://example.com/14'])
+                ->and(QueueItem::whereIn('url', ['https://example.com/1', 'https://example.com/2'])->count())->toBe(2);
+        });
+
+        it('puts a link with two records in line once', function () {
+            Queue::fake();
+            FailedDownload::factory()->count(2)->pending()->create(['url' => 'https://example.com/1', 'next_retry_at' => null]);
+
+            expect(app(MaintenanceService::class)->retryFailedDownloads())->toBe(1)
+                ->and(QueueItem::count())->toBe(1);
         });
 
         it('does not pick up rows whose backoff has not elapsed', function () {
