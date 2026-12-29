@@ -11,6 +11,9 @@ use Illuminate\Support\Carbon;
  * without a word, and the site then answers as it would to any stranger:
  * Reddit, for one, says "You've been blocked by network security".
  *
+ * That date is the latest the login can last. A site can end it sooner, such
+ * as after a new password, and the cookies don't show it: only its answers do.
+ *
  * Some expired cookie proves nothing, as every site also sets short-lived
  * ones. So this goes by the cookies that look like a login, and only once
  * the one that lasts longest has expired.
@@ -59,6 +62,23 @@ final class SiteLogin
     }
 
     /**
+     * What to do about it, for a download of $url that the site refused as it
+     * would refuse a stranger: like expiredHint(), but a login that has not
+     * expired may have been ended by the site. Null without cookies for it.
+     */
+    public static function refusedHint(string $url): ?string
+    {
+        $site = app(SiteResolver::class)->forUrl($url);
+
+        if ($site === null || self::read($site) === null) {
+            return null;
+        }
+
+        return self::expiredHint($url)
+            ?? self::message($site, "login may have ended, although its cookies haven't expired");
+    }
+
+    /**
      * Until when the login in the site's cookies lasts, for its settings.
      * Null without cookies for the site.
      *
@@ -78,7 +98,7 @@ final class SiteLogin
             ! $found => 'No login in these cookies',
             $expires === 0 => $known ? 'Login has no expiry date' : 'Login seems to have no expiry date',
             $expired => ($known ? 'Login expired on ' : 'Login seems to have expired on ').self::date($expires),
-            default => ($known ? 'Login expires on ' : 'Login seems to expire on ').self::date($expires),
+            default => ($known ? 'Login expires on ' : 'Login seems to expire on ').self::date($expires).' at the latest',
         };
 
         return ['text' => $text, 'expired' => $expired];

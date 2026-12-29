@@ -85,9 +85,14 @@ an authentication / login error, export fresh cookies and paste them into the
 site again. When the login in a site's cookies has expired, a failed download
 from that site says so, with the date, whatever the site itself answered.
 
-The expiry date is the latest the login can last; a site can end it earlier.
-For YouTube and Reddit it comes from the login cookie itself. For other sites
-it comes from the cookies named like a login, so it says "seems to expire".
+The expiry date is the latest the login can last. For YouTube and Reddit it
+comes from the login cookie itself. For other sites it comes from the cookies
+named like a login, so it says "seems to expire".
+
+A site can end a login before that date, for example when you change your
+password or log out in the browser the cookies came from. The cookies don't show
+it, but when the site then refuses a download, the error can say that the login
+may have ended. Paste fresh cookies to fix it.
 
 **Upgrading from a single cookies file**: earlier versions sent one
 `cookies.txt` to every site (`YTDLP_COOKIES_FILE`, default

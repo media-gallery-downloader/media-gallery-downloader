@@ -274,21 +274,46 @@ describe('GalleryPlanner', function () {
             ->toThrow(GalleryDlException::class, "You've been blocked by network security. No site in Settings → Sites covers www.reddit.com yet: if the site needs a login, add one with cookies from a logged-in browser.");
     });
 
-    it('adds no cookie hint when the site\'s cookies were used', function () {
+    it('says that the login may have ended when the site refuses one that has not expired', function (string $error) {
         $cookiesDir = useTemporaryCookiesDirectory();
         makeSite('Reddit', ['reddit.com'])->storeCookies(".reddit.com\tTRUE\t/\tTRUE\t9999999999\treddit_session\tx\n");
-        fakeGalleryDlProcesses([['stdout' => galleryDlFixture('aborted')]]);
+        fakeGalleryDlProcesses([['stdout' => json_encode([[-1, ['error' => 'AbortExtraction', 'message' => $error]]])]]);
+
+        try {
+            expect(fn () => planFor('https://www.reddit.com/r/a/comments/1/b/', $this->workDir))
+                ->toThrow(GalleryDlException::class, "The Reddit site's login may have ended, although its cookies haven't expired. Paste fresh cookies from a logged-in browser into the Reddit site in Settings → Sites.");
+        } finally {
+            File::deleteDirectory($cookiesDir);
+        }
+    })->with([
+        "\"You've been blocked by network security.\"",
+        "'403 Forbidden' for 'https://www.reddit.com/comments/1/.json'",
+        "'401 Unauthorized' for 'https://www.reddit.com/comments/1/.json'",
+        'Insufficient privileges to access this resource',
+        'Account credentials required',
+        "'authenticated cookies' needed to access this post",
+        'Login required',
+    ]);
+
+    it('does not blame a login that has not expired for other failures', function (string $error) {
+        $cookiesDir = useTemporaryCookiesDirectory();
+        makeSite('Reddit', ['reddit.com'])->storeCookies(".reddit.com\tTRUE\t/\tTRUE\t9999999999\treddit_session\tx\n");
+        fakeGalleryDlProcesses([['stdout' => json_encode([[-1, ['error' => 'AbortExtraction', 'message' => $error]]])]]);
 
         try {
             planFor('https://www.reddit.com/r/a/comments/1/b/', $this->workDir);
             $this->fail('No exception thrown');
         } catch (GalleryDlException $e) {
-            expect($e->getMessage())->toContain('blocked by network security')
+            expect($e->getMessage())->toContain(trim($error, "'"))
                 ->not->toContain('Settings → Sites');
         } finally {
             File::deleteDirectory($cookiesDir);
         }
-    });
+    })->with([
+        'gone' => 'Requested submission could not be found',
+        'server trouble' => "'503 Service Unavailable' for 'https://www.reddit.com/comments/1/login_403/.json'",
+        'bot check' => "Cloudflare challenge (403 Forbidden) for 'https://www.reddit.com/comments/1/.json'",
+    ]);
 
     it('says when the site\'s login has expired', function (string $domain, string $login, string $hint) {
         $cookiesDir = useTemporaryCookiesDirectory();

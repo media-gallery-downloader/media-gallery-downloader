@@ -183,9 +183,9 @@ describe('Settings → Sites', function () {
         $site->storeCookies(redditCookies());
 
         Livewire::test(ManageSites::class)
-            ->assertSee('Login expires on November 20, 2286')
+            ->assertSee('Login expires on November 20, 2286 at the latest')
             ->mountTableAction('edit', $site)
-            ->assertSeeInOrder(['Login expires on November 20, 2286', 'Stored', 'Login expires on November 20, 2286']);
+            ->assertSeeInOrder(['Login expires on November 20, 2286 at the latest', 'Stored', 'Login expires on November 20, 2286 at the latest']);
     });
 
     it('marks a login that has expired', function () {
