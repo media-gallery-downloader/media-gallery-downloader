@@ -40,7 +40,11 @@ class GallerySiteSettings
                 throw $e;
             }
 
-            $hint = $cookies === null ? self::noCookiesHint($url) : SiteLogin::expiredHint($url);
+            $hint = match (true) {
+                $cookies === null => self::noCookiesHint($url),
+                self::isRefusal($e->getMessage()) => SiteLogin::refusedHint($url),
+                default => SiteLogin::expiredHint($url),
+            };
             if ($hint === null) {
                 throw $e;
             }
@@ -49,6 +53,20 @@ class GallerySiteSettings
         } finally {
             $cookies?->writeBack();
         }
+    }
+
+    /**
+     * Whether $error reads like the site refusing someone who isn't logged
+     * in: Reddit's block page, HTTP 401 and 403, and gallery-dl's own errors
+     * about a missing login. A bot check is a 403 too, but no login helps.
+     */
+    private static function isRefusal(string $error): bool
+    {
+        // An address in the error can hold any of these words.
+        $error = (string) preg_replace('#https?://\S+#i', '', $error);
+
+        return preg_match('/network security|\b40[13]\b|log ?in\b|credentials|privileges|authenticat/i', $error) === 1
+            && ! preg_match('/challenge|captcha/i', $error);
     }
 
     /**

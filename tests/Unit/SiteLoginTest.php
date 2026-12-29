@@ -102,12 +102,39 @@ it('says nothing without cookies or without a site', function () {
         ->and(SiteLogin::expiredHint(''))->toBeNull();
 });
 
+describe('SiteLogin::refusedHint', function () {
+    it('says that a login the site refused may have ended', function (string $domain, array $cookies) {
+        siteWithCookies($domain, $cookies);
+
+        expect(SiteLogin::refusedHint("https://www.{$domain}/post/1"))
+            ->toBe("The Example site's login may have ended, although its cookies haven't expired.".PASTE_FRESH);
+    })->with([
+        'known site' => ['reddit.com', ['reddit_session' => FAR_AWAY]],
+        'known site, login without an expiry date' => ['reddit.com', ['reddit_session' => 0]],
+        'other site' => ['site.example', ['sessionid' => FAR_AWAY]],
+    ]);
+
+    it('names the date when the login has expired', function () {
+        siteWithCookies('reddit.com', ['reddit_session' => DECEMBER_8]);
+
+        expect(SiteLogin::refusedHint('https://www.reddit.com/r/a'))
+            ->toBe('The Example site\'s login expired on December 8, 2026.'.PASTE_FRESH);
+    });
+
+    it('says nothing without cookies or without a site', function () {
+        makeSite('Example', ['site.example']);
+
+        expect(SiteLogin::refusedHint('https://site.example/post/1'))->toBeNull()
+            ->and(SiteLogin::refusedHint('https://elsewhere.example/v'))->toBeNull();
+    });
+});
+
 describe('SiteLogin::status', function () {
     it('says until when a login lasts', function (string $domain, array $cookies, string $text) {
         expect(SiteLogin::status(siteWithCookies($domain, $cookies)))->toBe(['text' => $text, 'expired' => false]);
     })->with([
-        'known site' => ['reddit.com', ['reddit_session' => FAR_AWAY, 'token_v2' => DECEMBER_8], 'Login expires on November 20, 2286'],
-        'other site' => ['site.example', ['sessionid' => FAR_AWAY, 'csrftoken' => DECEMBER_8], 'Login seems to expire on November 20, 2286'],
+        'known site' => ['reddit.com', ['reddit_session' => FAR_AWAY, 'token_v2' => DECEMBER_8], 'Login expires on November 20, 2286 at the latest'],
+        'other site' => ['site.example', ['sessionid' => FAR_AWAY, 'csrftoken' => DECEMBER_8], 'Login seems to expire on November 20, 2286 at the latest'],
         'known site, no expiry date' => ['reddit.com', ['reddit_session' => 0, 'theme' => FAR_AWAY], 'Login has no expiry date'],
         'other site, no expiry date' => ['site.example', ['sessionid' => 0, '_ga' => FAR_AWAY], 'Login seems to have no expiry date'],
     ]);
@@ -122,7 +149,7 @@ describe('SiteLogin::status', function () {
 
     it('copes with an expiry date no calendar has', function () {
         expect(SiteLogin::status(siteWithCookies('reddit.com', ['reddit_session' => str_repeat('9', 30)])))
-            ->toBe(['text' => 'Login expires on December 31, 9999', 'expired' => false]);
+            ->toBe(['text' => 'Login expires on December 31, 9999 at the latest', 'expired' => false]);
     });
 
     it('is null without cookies for the site', function () {
