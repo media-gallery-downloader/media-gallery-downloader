@@ -4412,16 +4412,16 @@
         },
         {
             "name": "openspout/openspout",
-            "version": "v4.33.1",
+            "version": "v4.33.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/openspout/openspout.git",
-                "reference": "82f741346e740301c5fcacb330ca5b8bb70e6243"
+                "reference": "8c00c83f67ea785308aedd449fc1bd9a1f466491"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/openspout/openspout/zipball/82f741346e740301c5fcacb330ca5b8bb70e6243",
-                "reference": "82f741346e740301c5fcacb330ca5b8bb70e6243",
+                "url": "https://api.github.com/repos/openspout/openspout/zipball/8c00c83f67ea785308aedd449fc1bd9a1f466491",
+                "reference": "8c00c83f67ea785308aedd449fc1bd9a1f466491",
                 "shasum": ""
             },
             "require": {
@@ -4489,7 +4489,7 @@
             ],
             "support": {
                 "issues": "https://github.com/openspout/openspout/issues",
-                "source": "https://github.com/openspout/openspout/tree/v4.33.1"
+                "source": "https://github.com/openspout/openspout/tree/v4.33.3"
             },
             "funding": [
                 {
@@ -4501,8 +4501,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-24T14:04:42+00:00",
-            "published-time": "2026-12-24T14:40:19+00:00"
+            "time": "2026-12-31T07:30:37+00:00",
+            "published-time": "2026-12-31T07:56:36+00:00"
         },
         {
             "name": "php-ffmpeg/php-ffmpeg",
