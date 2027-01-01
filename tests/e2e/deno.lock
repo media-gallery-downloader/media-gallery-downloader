@@ -6,8 +6,7 @@
     "jsr:@std/internal@^1.0.12": "1.0.14",
     "jsr:@std/internal@^1.0.14": "1.0.14",
     "jsr:@std/path@^1.1.6": "1.1.6",
-    "npm:playwright@*": "1.66.0",
-    "npm:playwright@^1.66.0": "1.66.0"
+    "npm:playwright@^1.66.1": "1.66.1"
   },
   "jsr": {
     "@std/assert@1.0.19": {
@@ -27,12 +26,12 @@
     }
   },
   "npm": {
-    "playwright-core@1.66.0": {
-      "integrity": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
+    "playwright-core@1.66.1": {
+      "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
       "bin": true
     },
-    "playwright@1.66.0": {
-      "integrity": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==",
+    "playwright@1.66.1": {
+      "integrity": "sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==",
       "dependencies": [
         "playwright-core"
       ],
@@ -43,7 +42,7 @@
     "dependencies": [
       "jsr:@std/assert@^1.0.19",
       "jsr:@std/path@^1.1.6",
-      "npm:playwright@^1.66.0"
+      "npm:playwright@^1.66.1"
     ]
   }
 }
